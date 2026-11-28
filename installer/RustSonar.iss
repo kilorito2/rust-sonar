@@ -11,11 +11,15 @@
 ; tal cual) y se comprueba su SHA-256. Así el instalador se puede distribuir.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.2"
+  #define AppVersion "0.3.0"
 #endif
 #define AppName "Rust Sonar"
 #define AppExe "rust_sonar.exe"
 #define VbAudio "https://download.vb-audio.com/Download_CABLE/"
+; Modo remoto: mismos nombres que FIREWALL_RULE_* en src/remote/mod.rs y mismo puerto por defecto.
+#define RemotePort "7879"
+#define RemoteRuleTcp "Rust Sonar Remote (TCP)"
+#define RemoteRuleMdns "Rust Sonar Remote (mDNS)"
 
 [Setup]
 AppId={{6E0B5A43-2C1D-4C59-9C1E-5B7A3F0D8E21}
@@ -80,6 +84,8 @@ en.StatusVm=Installing Voicemeeter (Chat, Media and Aux channels): press "Instal
 es.StatusVm=Instalando Voicemeeter (canales Chat, Media y Aux): pulsa «Install» en su ventana y después OK.
 en.StatusTidy=Setting up the audio devices (Windows will only show Rust Sonar's)...
 es.StatusTidy=Configurando los dispositivos de audio (en Windows solo quedarán los de Rust Sonar)...
+en.StatusFirewall=Allowing the phone remote on private networks (Windows Firewall)...
+es.StatusFirewall=Permitiendo el control desde el celular en redes privadas (Firewall de Windows)...
 
 [Tasks]
 Name: "drivers"; Description: "{cm:TaskDrivers}"; GroupDescription: "{cm:GroupDevices}"
@@ -110,6 +116,13 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{tmp}\drivers\vbcable\VBCABLE_Setup_x64.exe"; Parameters: "-i -h"; WorkingDir: "{tmp}\drivers\vbcable"; StatusMsg: "{cm:StatusCable}"; Flags: waituntilterminated; Tasks: drivers; Check: DriverMissing('VBAudioVACMME', 'vbmmecable64'); AfterInstall: DriverInstalled
 Filename: "{tmp}\drivers\hificable\HiFiCableAsioBridgeSetup.exe"; Parameters: "-i -h"; WorkingDir: "{tmp}\drivers\hificable"; StatusMsg: "{cm:StatusHifi}"; Flags: waituntilterminated; Tasks: drivers; Check: DriverMissing('VBAudioHFVAIOMME', 'vbhfvaio64'); AfterInstall: DriverInstalled
 Filename: "{tmp}\drivers\voicemeeter\Voicemeeter8Setup.exe"; WorkingDir: "{tmp}\drivers\voicemeeter"; StatusMsg: "{cm:StatusVm}"; Flags: waituntilterminated; Tasks: drivers; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64'); AfterInstall: DriverInstalled
+; Modo remoto (control desde el celular): reglas de entrada SOLO para redes privadas, para que Windows
+; no pregunte al prenderlo. La app no abre ningún puerto hasta que se activa en Ajustes. Primero se
+; borran por si es una reinstalación (si no, quedarían duplicadas).
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#RemoteRuleTcp}"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#RemoteRuleMdns}"""; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#RemoteRuleTcp}"" dir=in action=allow protocol=TCP localport={#RemotePort} profile=private program=""{app}\{#AppExe}"""; StatusMsg: "{cm:StatusFirewall}"; Flags: runhidden waituntilterminated
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#RemoteRuleMdns}"" dir=in action=allow protocol=UDP localport=5353 profile=private program=""{app}\{#AppExe}"""; StatusMsg: "{cm:StatusFirewall}"; Flags: runhidden waituntilterminated
 ; Con los cables ya activos (sin drivers nuevos), se configura y ordena aquí mismo, aprovechando que el
 ; instalador ya es administrador: Windows se queda solo con «Rust Sonar - Juego», «- Chat»… y sin
 ; preguntar nada. Con drivers recién instalados hay que reiniciar antes; lo hará la app en su primer
@@ -122,6 +135,9 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 ; Antes de borrar los archivos: dispositivos visibles con su nombre, predeterminados en los reales,
 ; sin inicio automático. Los drivers de VB-Audio se quedan (se quitan desde "Aplicaciones" de Windows).
 Filename: "{app}\{#AppExe}"; Parameters: "--uninstall-cleanup"; Flags: waituntilterminated runhidden; RunOnceId: "RustSonarCleanup"
+; Reglas del firewall del modo remoto.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#RemoteRuleTcp}"""; Flags: runhidden waituntilterminated; RunOnceId: "RustSonarFirewallTcp"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#RemoteRuleMdns}"""; Flags: runhidden waituntilterminated; RunOnceId: "RustSonarFirewallMdns"
 
 [Code]
 var

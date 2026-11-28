@@ -1,0 +1,1057 @@
+{
+  "info": {
+    "name": "Rust Sonar Remote",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "API del modo remoto de Rust Sonar (listener LAN, puerto 7879 por defecto). Spec: docs/remote/SPEC.md. Variables de entorno: host, port, token (el token sale del QR de Ajustes → Control remoto; no lo subas a la nube)."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://{{host}}:{{port}}"
+    },
+    {
+      "key": "game_preset",
+      "value": ""
+    },
+    {
+      "key": "app_name",
+      "value": ""
+    },
+    {
+      "key": "app_channel",
+      "value": ""
+    },
+    {
+      "key": "big_body",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Allowlist",
+      "item": [
+        {
+          "name": "Info (sin token)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/remote/info",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('dice que pide bearer', () => { const j = pm.response.json(); pm.expect(j.auth).to.eql('bearer'); pm.expect(j.v).to.eql(1); pm.expect(j).to.not.have.property('token'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Estado",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/state"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});",
+                  "const s = pm.response.json(); const g = s.channels[0];",
+                  "pm.collectionVariables.set('game_preset', g.preset && !g.preset_modified ? g.preset : '__no_existe__');",
+                  "const app = s.apps[0];",
+                  "pm.collectionVariables.set('app_name', app ? app.name : 'postman-sin-apps');",
+                  "pm.collectionVariables.set('app_channel', app ? app.channel : 'nada');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Apps",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/apps"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('lista de apps', () => { const a = pm.response.json(); pm.expect(a).to.be.an('array'); a.forEach(x => pm.expect(x).to.have.all.keys('name','channel','ok')); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Master (sin cambios)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/master",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Cuerpo vacío: valida ruta, token y forma sin tocar la mezcla. Ej. real: {\"volume\":0.8,\"muted\":false}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "ChatMix (sin cambios)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/chatmix",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Ej. real: {\"value\":-0.3}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Canal game (sin cambios)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/channels/game",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Ej. real: {\"volume\":0.5,\"muted\":true}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Preset EQ (reaplica el actual)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/channels/game/eq/preset/{{game_preset}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const name = pm.collectionVariables.get('game_preset');",
+                  "if (name === '__no_existe__') { pm.test('preset inexistente → 404 con mensaje (ruta permitida)', () => { pm.response.to.have.status(404); pm.expect(pm.response.text()).to.not.be.empty; }); }",
+                  "else { pm.test('status 200', () => pm.response.to.have.status(200)); pm.test('preset activo', () => pm.expect(pm.response.json().channels[0].preset).to.eql(name)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mic (sin cambios)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/mic",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Ej. real: {\"muted\":true}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Streamer (sin cambios)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/streamer",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "El campo device se ignora desde la red."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Streamer canal game (sin cambios)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/streamer/channels/game",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('RemoteState', () => {",
+                  "  const s = pm.response.json();",
+                  "  pm.expect(s).to.have.all.keys('name','paused','master','chatmix','channels','mic','streamer','apps','presets');",
+                  "  pm.expect(s.channels.map(c => c.id)).to.eql(['game','chat','media','aux']);",
+                  "  pm.expect(JSON.stringify(s)).to.not.include(pm.collectionVariables.get('token') || pm.environment.get('token'));",
+                  "  pm.expect(JSON.stringify(s)).to.not.include('{0.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Canal de una app (reaplica el actual)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/apps/{{app_name}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"channel\":\"{{app_channel}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('app_channel') === 'nada') { pm.test('sin apps: canal inválido → 404 con mensaje', () => { pm.response.to.have.status(404); pm.expect(pm.response.text()).to.not.be.empty; }); }",
+                  "else { pm.test('status 200', () => pm.response.to.have.status(200)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "WebSocket sin upgrade (ruta existe)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/remote/ws",
+            "description": "El WS real se prueba con un cliente WebSocket (ver docs/remote/SPEC.md §4)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('autenticado pero sin upgrade → 4xx distinto de 401/404', () => { pm.expect(pm.response.code).to.be.within(400,499); pm.expect(pm.response.code).to.not.be.oneOf([401,404]); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Casos negativos",
+      "item": [
+        {
+          "name": "Sin token → 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/state",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('sin pistas', () => pm.expect(pm.response.text()).to.be.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token malo → 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/state",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "token-malo",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Token en query fuera del WS → 401",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/state?token={{token}}",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ruta bloqueada sin token → 401 (no 404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/quit",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada POST /api/quit → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/quit",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada POST /api/setup → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/setup",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada GET /api/devices → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/devices",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada POST /api/devices/tidy → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/devices/tidy",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada POST /api/devices/show-hidden → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/devices/show-hidden",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada POST /api/import → 404",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/import",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada GET /api/channels/game/export → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/channels/game/export",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada PUT /api/channels/game/eq → 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/channels/game/eq",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada GET /api/ui/state → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/ui/state",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada PUT /api/ui/settings → 404",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/ui/settings",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada GET /api/ui/remote → 404",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/ui/remote",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bloqueada DELETE /api/state → 404",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/state",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Nombre de app larguísimo → 400",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/apps/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"channel\":\"chat\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cuerpo de más de 8 KiB → 413",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/master",
+            "body": {
+              "mode": "raw",
+              "raw": "{{big_body}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('big_body', JSON.stringify({ volume: 0.5, relleno: 'x'.repeat(9000) }));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 413', () => pm.response.to.have.status(413));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -33,6 +33,7 @@ inglés**: sigue el idioma de Windows y se puede cambiar en *Ajustes → General
 | Atajos de teclado | Globales (`RegisterHotKey`) para silenciar el micro, todas las salidas o cada canal, y para subir o bajar el volumen personal y el de retransmisión; por defecto Ctrl+Alt+M y Ctrl+Alt+S, se cambian en Ajustes. Funcionan en juegos y con la ventana cerrada. |
 | Aviso en pantalla | Al silenciar o activar algo aparece una tarjeta encima de todo (juegos en ventana o sin bordes), transparente al ratón; esquina y duración configurables. |
 | API REST | `axum` en `127.0.0.1:7878` (Stream Deck, scripts, web). |
+| Control desde el celular | Opcional y apagado por defecto: app Android ([`mobile/`](../mobile/README.md)) para manejar faders, vúmetros, ChatMix, mic, presets y modo streamer por la WiFi de casa. Se empareja con un QR. |
 | Idiomas | Español e inglés (`src/i18n.rs`, macros `tr!` y `trf!`). |
 
 ## <a id="consumo" href="#consumo"><img src="../assets/readme/icons/chart-bar.svg" width="26" height="26" align="top" alt=""></a> Consumo
@@ -88,6 +89,58 @@ egui por fuera, Inno Setup por dentro) que puede instalar también los drivers d
 > instalador de otro programa sin permiso del autor. Los drivers no están en el repositorio
 > (`instaladores/` está en `.gitignore`). Para distribuir Rust Sonar hay que quitar la tarea
 > `drivers` de `installer/RustSonar.iss` o pedir permiso a VB-Audio.
+
+## <a id="control-remoto" href="#control-remoto"><img src="../assets/readme/icons/plugs.svg" width="26" height="26" align="top" alt=""></a> Control desde el celular
+
+La app de [`mobile/`](../mobile/README.md) (Flutter; primero Android, iOS necesita una Mac para compilar) controla Rust Sonar desde el celular en la misma WiFi.
+
+1. **Ajustes → Control remoto → Permitir control desde el celular.** Viene apagado: así no escucha nada en la red, no hay mDNS ni hilos de más.
+2. **Mostrar QR para emparejar** y escanearlo desde la app (*Emparejar → Escanear QR*). La app también encuentra la PC sola por mDNS (`_rustsonar._tcp`), pero el token sale del QR.
+3. **Regenerar token** desconecta a todos los celulares emparejados.
+
+**Se empareja una sola vez.** El token y el interruptor quedan guardados en la PC y el celular guarda la PC en su almacenamiento seguro: al reiniciar la PC o volver a abrir Rust Sonar, la app se reconecta sola. Si el router le da otra IP a la PC, la app la vuelve a encontrar por mDNS con su nombre y reconecta con el mismo token. Solo hay que emparejar de nuevo tras *Regenerar token*, cambiar el puerto o desinstalar.
+
+### Instalar la app en el celular (Android)
+
+Todavía no está en la Play Store: se compila el APK y se instala a mano.
+
+**Opción A: compilarlo en tu PC (Windows, PowerShell)**
+
+```powershell
+# 1. Android Studio (trae el Android SDK). Abrilo una vez y terminá su asistente.
+winget install --id Google.AndroidStudio -e
+# 2. Flutter (no está en winget): clonar el canal estable y sumarlo al PATH.
+git clone https://github.com/flutter/flutter.git -b stable C:\src\flutter
+[Environment]::SetEnvironmentVariable('Path', $env:Path + ';C:\src\flutter\bin', 'User')
+# Abrí una ventana NUEVA de PowerShell y:
+flutter doctor --android-licenses      # aceptar las licencias
+flutter doctor                         # «Android toolchain» tiene que salir ✓
+# 3. Compilar el APK
+cd mobile
+powershell -ExecutionPolicy Bypass -File tool\bootstrap.ps1
+flutter build apk --release            # → mobile\build\app\outputs\flutter-apk\app-release.apk
+```
+
+**Opción B: que lo compile GitHub.** El workflow [`.github/workflows/mobile-apk.yml`](../.github/workflows/mobile-apk.yml) compila el APK con cada cambio en `mobile/`. Se descarga en *Actions → App del celular (APK) → la última ejecución → Artifacts → rust-sonar-remote-apk* (un .zip con el APK).
+
+**Pasarlo al celular**, de cualquiera de las dos formas:
+
+- **Por USB:** activá *Opciones de desarrollador → Depuración USB* en el celular, conectalo y corré `flutter install --release` desde `mobile\`.
+- **Sin cable:** copiá `app-release.apk` al celular (Drive, WhatsApp a vos mismo, transferencia de archivos por USB…), abrilo y permití *Instalar apps desconocidas* para la app con la que lo abriste. Play Protect puede avisar que es de un desarrollador desconocido: *Más detalles → Instalar de todas formas*.
+
+Después: PC y celular en la misma WiFi, prendé *Control remoto* en Ajustes, abrí la app y escaneá el QR. La primera vez pide permiso de cámara (para el QR) y Android puede preguntar por dispositivos cercanos / red local.
+
+> Los APK compilados en máquinas distintas se firman con claves de depuración distintas: para actualizar la app desde otra compilación, desinstalá la vieja primero (vas a tener que emparejar de nuevo).
+
+**Firewall.** El instalador agrega reglas de entrada para TCP 7879 y UDP 5353 (mDNS) de `rust_sonar.exe`, **solo en redes privadas**, y las quita al desinstalar. La red de Windows tiene que estar como *Privada*. Si cambiás el puerto o usás una compilación sin instalar, Ajustes muestra el comando `netsh` equivalente.
+
+**Seguridad.** El celular habla HTTP plano dentro de tu red con un token de 256 bits (comparado en tiempo constante). Usalo solo en redes de confianza: quien pueda espiar tu WiFi podría ver el token. Desde el celular **no** se puede cerrar Rust Sonar, configurar, tocar dispositivos, importar ni editar el EQ completo: el listener remoto tiene su propia lista de rutas permitidas y responde `404` al resto. Detalles: [`docs/remote/SPEC.md`](remote/SPEC.md) · decisión: [`docs/adr/0001-remote-mode.md`](adr/0001-remote-mode.md) · contrato: [`docs/remote/openapi.yaml`](remote/openapi.yaml).
+
+| RAM (build release, bytes privados) | |
+|---|---|
+| Modo remoto apagado | 5,1 MB |
+| Prendido, sin celulares | 5,9 MB |
+| Un celular en la pantalla del micro (despierta el micro) | 6,9 MB |
 
 ## <a id="limitaciones-conocidas" href="#limitaciones-conocidas"><img src="../assets/readme/icons/warning.svg" width="26" height="26" align="top" alt=""></a> Limitaciones conocidas
 

@@ -1,0 +1,338 @@
+openapi: 3.0.3
+info:
+  title: Rust Sonar Remote API
+  version: "1"
+  description: |
+    API del modo remoto de Rust Sonar: listener en `0.0.0.0:<remote_port>` (7879 por defecto) que
+    solo existe con «Control remoto» prendido en Ajustes. Spec completa: `docs/remote/SPEC.md`.
+
+    - Todo pide `Authorization: Bearer <token>` salvo `GET /api/remote/info`.
+    - Sin token o con uno malo: `401` vacío, en cualquier ruta (exista o no).
+    - Con token, cualquier ruta fuera de esta lista (y otro método en una que sí existe): `404`.
+    - Cuerpo máximo 8 KiB (`413`).
+    - Las respuestas de los cambios son siempre el `RemoteState` actualizado.
+
+    Escrita a mano a partir de `src/remote/routes.rs`; la colección de Postman
+    (`docs/remote/postman/`) prueba cada ruta contra la app real.
+servers:
+  - url: http://{host}:{port}
+    variables:
+      host:
+        default: 192.168.1.10
+        description: IP LAN de la PC (la que muestra Ajustes → Control remoto)
+      port:
+        default: "7879"
+security:
+  - bearer: []
+tags:
+  - name: estado
+  - name: mezcla
+  - name: micro
+  - name: streamer
+  - name: apps
+paths:
+  /api/remote/info:
+    get:
+      tags: [estado]
+      summary: Qué es y que pide token (sin auth)
+      security: []
+      responses:
+        "200":
+          description: Info pública
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app: { type: string, example: rust-sonar }
+                  version: { type: string, example: 0.3.0 }
+                  name: { type: string, description: Nombre de la PC }
+                  auth: { type: string, enum: [bearer] }
+                  v: { type: integer, example: 1 }
+  /api/state:
+    get:
+      tags: [estado]
+      summary: Estado completo para el celular
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/apps:
+    get:
+      tags: [apps]
+      summary: Apps que están sonando y su canal
+      responses:
+        "200":
+          description: Una entrada por ejecutable
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/RemoteApp" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/apps/{name}:
+    put:
+      tags: [apps]
+      summary: Manda una app a otro canal
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Ejecutable sin .exe (1–64 caracteres, sin caracteres de control)
+          schema: { type: string, maxLength: 64, example: discord }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel]
+              properties:
+                channel: { $ref: "#/components/schemas/ChannelId" }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        "400": { description: Nombre de app no válido }
+        "404": { description: Canal desconocido }
+  /api/master:
+    patch:
+      tags: [mezcla]
+      summary: Volumen y silencio general
+      requestBody: { $ref: "#/components/requestBodies/LevelPatch" }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        "413": { description: Cuerpo de más de 8 KiB }
+  /api/chatmix:
+    put:
+      tags: [mezcla]
+      summary: ChatMix
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                value: { type: number, minimum: -1, maximum: 1, description: "-1 todo juego … 1 todo chat" }
+                enabled: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+  /api/channels/{ch}:
+    patch:
+      tags: [mezcla]
+      summary: Volumen, silencio y extras de un canal
+      parameters:
+        - { $ref: "#/components/parameters/Channel" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                volume: { type: number, minimum: 0, maximum: 1 }
+                muted: { type: boolean }
+                boost_db: { type: number, minimum: -12, maximum: 12 }
+                smart_volume: { type: boolean }
+                spatial: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        "404": { description: Canal desconocido }
+  /api/channels/{target}/eq/preset/{name}:
+    post:
+      tags: [mezcla]
+      summary: Aplica un preset de EQ (integrado o del usuario)
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema: { type: string, enum: [game, chat, media, aux, mic] }
+        - name: name
+          in: path
+          required: true
+          description: Nombre tal como viene en `RemoteState.presets` (los integrados, por su clave en español)
+          schema: { type: string, example: Graves+ }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        "404": { description: Canal o preset desconocido }
+  /api/mic:
+    patch:
+      tags: [micro]
+      summary: Micrófono
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                muted: { type: boolean }
+                volume: { type: number, minimum: 0, maximum: 1 }
+                gain_db: { type: number, minimum: -20, maximum: 30 }
+                noise_suppression: { type: boolean }
+                suppression: { type: string, enum: [soft, normal, strong, max] }
+                vad_gate: { type: boolean }
+                vad_threshold: { type: number, minimum: 0, maximum: 1 }
+                gate_enabled: { type: boolean }
+                gate_threshold_db: { type: number, minimum: -90, maximum: 0 }
+                compressor: { type: boolean }
+                monitor: { type: boolean }
+                monitor_volume: { type: number, minimum: 0, maximum: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+  /api/streamer:
+    patch:
+      tags: [streamer]
+      summary: Modo streamer (sin elegir dispositivo desde la red)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                volume: { type: number, minimum: 0, maximum: 1 }
+                muted: { type: boolean }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+  /api/streamer/channels/{target}:
+    patch:
+      tags: [streamer]
+      summary: Lo que manda un canal (o el micro) a la retransmisión
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema: { type: string, enum: [game, chat, media, aux, mic] }
+      requestBody: { $ref: "#/components/requestBodies/LevelPatch" }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        "404": { description: Canal desconocido }
+  /api/remote/ws:
+    get:
+      tags: [estado]
+      summary: WebSocket de estado y vúmetros
+      description: |
+        Auth por cabecera o `?token=` (solo en esta ruta). Como mucho 4 conexiones (`503`).
+        Servidor → cliente: `{"type":"state","state":RemoteState}` al conectar y al cambiar;
+        `{"type":"meters",game,chat,media,aux,master,mic_in,mic_out,stream}` a 20 Hz (picos lineales 0…1);
+        `{"type":"pong"}`. Cliente → servidor: `{"type":"subscribe","mic_meters":bool}` y `{"type":"ping"}`.
+      parameters:
+        - name: token
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "101": { description: Upgrade a WebSocket }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { description: Ya hay 4 clientes conectados }
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: 32 bytes aleatorios en base64url (43 caracteres), del QR de emparejamiento.
+  parameters:
+    Channel:
+      name: ch
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ChannelId" }
+  requestBodies:
+    LevelPatch:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/LevelPatch" }
+  responses:
+    State:
+      description: Estado actualizado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/RemoteState" }
+    Unauthorized:
+      description: Sin token o token malo (cuerpo vacío)
+  schemas:
+    ChannelId:
+      type: string
+      enum: [game, chat, media, aux]
+    LevelPatch:
+      type: object
+      properties:
+        volume: { type: number, minimum: 0, maximum: 1 }
+        muted: { type: boolean }
+    Level:
+      type: object
+      required: [volume, muted]
+      properties:
+        volume: { type: number }
+        muted: { type: boolean }
+    RemoteApp:
+      type: object
+      required: [name, channel, ok]
+      properties:
+        name: { type: string, example: discord }
+        channel: { $ref: "#/components/schemas/ChannelId" }
+        ok: { type: boolean, description: false si Windows no dejó capturarla o enrutarla }
+    RemoteState:
+      type: object
+      required: [name, paused, master, chatmix, channels, mic, streamer, apps, presets]
+      properties:
+        name: { type: string, description: Nombre de la PC }
+        paused: { type: boolean, description: En pausa por SteelSeries GG }
+        master: { $ref: "#/components/schemas/Level" }
+        chatmix:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            value: { type: number }
+        channels:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: object
+            properties:
+              id: { $ref: "#/components/schemas/ChannelId" }
+              volume: { type: number }
+              muted: { type: boolean }
+              boost_db: { type: number }
+              smart_volume: { type: boolean }
+              spatial: { type: boolean }
+              preset: { type: string, nullable: true }
+              preset_modified: { type: boolean }
+        mic:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            muted: { type: boolean }
+            volume: { type: number }
+            noise_suppression: { type: boolean }
+            suppression: { type: string, enum: [soft, normal, strong, max] }
+            preset: { type: string, nullable: true }
+            preset_modified: { type: boolean }
+        streamer:
+          type: object
+          properties:
+            enabled: { type: boolean }
+            available: { type: boolean, description: Hay salida de retransmisión asignada }
+            volume: { type: number }
+            muted: { type: boolean }
+            channels:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { $ref: "#/components/schemas/ChannelId" }
+                  volume: { type: number }
+                  muted: { type: boolean }
+            mic: { $ref: "#/components/schemas/Level" }
+        apps:
+          type: array
+          items: { $ref: "#/components/schemas/RemoteApp" }
+        presets:
+          type: object
+          description: target → nombres (integrados primero, después los del usuario)
+          additionalProperties:
+            type: array
+            items: { type: string }

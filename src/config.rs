@@ -850,6 +850,16 @@ pub struct Settings {
     /// Alguna vez estuvieron asignadas las cinco funciones (4 canales y micro). Hasta entonces, la
     /// configuración se va completando sola con los cables que aparezcan.
     pub setup_complete: bool,
+    /// Modo remoto: control desde el celular por la red local (apagado por defecto). Con él apagado
+    /// no hay ni socket ni anuncio mDNS.
+    pub remote_enabled: bool,
+    /// Puerto TCP del listener remoto (0.0.0.0).
+    pub remote_port: u16,
+    /// Token de los celulares emparejados (32 bytes aleatorios en base64url). Lo genera el motor la
+    /// primera vez que se prende el modo; «Regenerar token» lo cambia y desconecta a todos.
+    pub remote_token: Option<String>,
+    /// Adaptador de red elegido para el QR y el mDNS (None = automático).
+    pub remote_iface: Option<String>,
 }
 
 pub const DEFAULT_IGNORED: [&str; 4] = ["audiodg", "steelseriessonar", "steelseriesgg", "rust_sonar"];
@@ -883,6 +893,10 @@ impl Default for Settings {
             streamer: StreamerSettings::default(),
             devices_tidied: false,
             setup_complete: false,
+            remote_enabled: false,
+            remote_port: 7879,
+            remote_token: None,
+            remote_iface: None,
         }
     }
 }
@@ -1222,6 +1236,19 @@ mod tests {
         assert!(!s.streamer.enabled);
         assert_eq!(s.streamer.volume, 1.0);
         assert_eq!(s.hotkeys.volume, [None, None, None, None]);
+    }
+
+    #[test]
+    fn old_config_without_remote_loads() {
+        // Configuración de la 0.2.x: sin ningún campo del modo remoto.
+        let json = r#"{"master_volume":0.4,"api_port":7878,"streamer":{"enabled":true}}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert!(!s.remote_enabled, "el modo remoto viene apagado");
+        assert_eq!(s.remote_port, 7879);
+        assert_eq!(s.remote_token, None);
+        assert_eq!(s.remote_iface, None);
+        assert_eq!(s.api_port, 7878);
+        assert!(s.streamer.enabled);
     }
 
     #[test]

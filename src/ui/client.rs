@@ -124,6 +124,23 @@ pub fn quit_engine(port: u16) {
     let _ = Http::new(port).request("POST", "/api/quit", None);
 }
 
+/// Pide al motor el estado del modo remoto (QR, celulares conectados…) en otro hilo; con
+/// `regenerate` además cambia el token. Deja el resultado en `slot` y baja `busy` al terminar.
+pub fn fetch_remote(port: u16, regenerate: bool, slot: Arc<parking_lot::Mutex<Option<crate::remote::UiInfo>>>, busy: Arc<std::sync::atomic::AtomicBool>) {
+    if busy.swap(true, Ordering::AcqRel) && !regenerate {
+        return; // ya hay una petición en marcha
+    }
+    std::thread::spawn(move || {
+        let (method, path) = if regenerate { ("POST", "/api/ui/remote/regenerate") } else { ("GET", "/api/ui/remote") };
+        if let Ok(body) = Http::new(port).request(method, path, None)
+            && let Ok(info) = serde_json::from_slice(&body)
+        {
+            *slot.lock() = Some(info);
+        }
+        busy.store(false, Ordering::Release);
+    });
+}
+
 pub fn spawn(shared: Arc<Shared>) {
     std::thread::Builder::new().name("sync".into()).spawn(move || run(shared)).unwrap();
 }

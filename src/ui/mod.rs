@@ -65,7 +65,8 @@ impl Tab {
     }
 }
 
-/// Pestaña inicial para desarrollo y capturas: `RUST_SONAR_TAB=juego|chat|media|aux|micro|ajustes`.
+/// Pestaña inicial para desarrollo y capturas: `RUST_SONAR_TAB=juego|chat|media|aux|micro|ajustes|remoto`
+/// (`remoto` = Ajustes con la tarjeta «Control remoto» arriba y el QR a la vista).
 fn start_tab() -> Option<Tab> {
     match std::env::var("RUST_SONAR_TAB").ok()?.as_str() {
         "juego" => Some(Tab::Channel(Channel::Game)),
@@ -75,6 +76,11 @@ fn start_tab() -> Option<Tab> {
         "micro" => Some(Tab::Mic),
         _ => None,
     }
+}
+
+/// `RUST_SONAR_TAB=remoto` (capturas): Ajustes empieza por «Control remoto», con el QR a la vista.
+pub(crate) fn remote_capture() -> bool {
+    std::env::var("RUST_SONAR_TAB").as_deref() == Ok("remoto")
 }
 
 const SIDEBAR_W: f32 = 210.0;
@@ -113,6 +119,18 @@ pub struct SonarApp {
     confirm_uninstall: bool,
     /// Resultado de lanzar la desinstalación (ok, mensaje).
     uninstall_msg: Arc<Mutex<Option<(bool, String)>>>,
+    /// Ajustes → Control remoto: lo último que dijo el motor (QR, celulares conectados…).
+    remote_info: Arc<Mutex<Option<crate::remote::UiInfo>>>,
+    /// Hay una petición de `remote_info` en marcha.
+    remote_busy: Arc<std::sync::atomic::AtomicBool>,
+    /// Cuándo se pidió `remote_info` por última vez (solo se pide con Ajustes a la vista).
+    remote_fetched: Option<std::time::Instant>,
+    /// QR dibujado como textura, con el payload del que sale.
+    remote_qr: Option<(String, egui::TextureHandle)>,
+    /// Ajustes → Control remoto: se está pidiendo confirmación para regenerar el token.
+    confirm_regen: bool,
+    /// El QR (lleva el token) se ve: oculto por defecto por si se está compartiendo pantalla.
+    show_qr: bool,
 }
 
 impl SonarApp {
@@ -120,7 +138,7 @@ impl SonarApp {
         theme::install(&cc.egui_ctx);
         Self {
             shared,
-            view: if start_tab().is_none() && std::env::var("RUST_SONAR_TAB").as_deref() == Ok("ajustes") { View::Settings } else { View::Mixer },
+            view: if start_tab().is_none() && matches!(std::env::var("RUST_SONAR_TAB").as_deref(), Ok("ajustes" | "remoto")) { View::Settings } else { View::Mixer },
             tab: start_tab().unwrap_or(Tab::Mix),
             content_h: 600.0,
             meters: HashMap::new(),
@@ -132,6 +150,12 @@ impl SonarApp {
             capture_hint: None,
             confirm_uninstall: false,
             uninstall_msg: Arc::new(Mutex::new(None)),
+            remote_info: Arc::new(Mutex::new(None)),
+            remote_busy: Default::default(),
+            remote_fetched: None,
+            remote_qr: None,
+            confirm_regen: false,
+            show_qr: remote_capture(),
         }
     }
 

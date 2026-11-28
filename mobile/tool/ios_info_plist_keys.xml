@@ -1,0 +1,15 @@
+	<!-- Rust Sonar Remote: red local, mDNS y cámara (lo inserta tool/bootstrap.ps1). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Para encontrar y controlar Rust Sonar en tu PC por la WiFi de casa.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_rustsonar._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Para escanear el código QR de emparejamiento que muestra Rust Sonar en la PC.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- La PC habla HTTP plano solo dentro de la red local. -->
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>

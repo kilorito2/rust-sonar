@@ -12,6 +12,7 @@ mod config;
 mod dsp;
 mod hotkeys;
 mod overlay;
+mod remote;
 mod sonar_import;
 mod state;
 mod system;

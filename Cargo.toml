@@ -1,6 +1,6 @@
 [package]
 name = "rust_sonar"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 description = "Per-channel audio mixer for Windows (game, chat, media, aux and an AI-cleaned mic)"
 license = "MIT"
@@ -8,15 +8,21 @@ repository = "https://github.com/kilorito2/rust-sonar"
 
 [dependencies]
 anyhow = "1.0.104"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["ws"] }
 # Solo OpenGL (glow): wgpu sobre Vulkan/DX12 reservaba ~220 MB más. Sin fuentes del sistema ni accesskit.
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "links"] }
+getrandom = "0.4.3"
+# Anuncio mDNS del modo remoto (solo existe mientras está prendido).
+mdns-sd = { version = "0.22.0", default-features = false }
 nnnoiseless = "0.5.2"
 parking_lot = "0.13.0"
+# QR de emparejamiento del modo remoto (sin la feature `image`: se dibuja como textura de egui).
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "macros"] }
-windows = { version = "0.62.2", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_LibraryLoader", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_Foundation", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_SystemInformation"] }
+subtle = { version = "2.6.1", default-features = false }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "macros", "time", "sync"] }
+windows = { version = "0.62.2", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_LibraryLoader", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_Foundation", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_SystemInformation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 windows-core = "0.62"
 
 # El audio en debug sin optimizar (sobre todo RNNoise) no llega a tiempo real.
@@ -28,6 +34,9 @@ opt-level = 3
 
 [profile.release]
 lto = "thin"
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
 
 [build-dependencies]
 winresource = "0.1.34"

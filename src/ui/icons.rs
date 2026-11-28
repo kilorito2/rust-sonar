@@ -47,3 +47,9 @@ pub const WIN_RESTORE: &str = "\u{e1cc}"; // copy-simple
 /// speaker-low / speaker-high: atajos de bajar y subir volumen.
 pub const SPEAKER_DOWN: &str = "\u{e44c}";
 pub const SPEAKER_UP: &str = "\u{e44a}";
+/// Modo remoto (control desde el celular).
+pub const DEVICE_MOBILE: &str = "\u{e1e0}";
+pub const QR_CODE: &str = "\u{e3e6}";
+pub const WIFI: &str = "\u{e4ea}"; // wifi-high
+pub const REFRESH: &str = "\u{e094}"; // arrows-clockwise
+pub const LOCK: &str = "\u{e2fa}";

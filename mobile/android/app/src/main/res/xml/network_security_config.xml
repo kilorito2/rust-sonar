@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sin HTTP en claro en general (nada de usesCleartextTraffic="true" global).
+
+  Android no permite rangos de IP en este archivo (solo nombres exactos), así que no se puede
+  escribir «solo 10/8, 172.16/12 y 192.168/16». Lo que hace falta para la PC:
+
+  - Las conexiones a la PC las hace Dart (dart:io: HttpClient y WebSocket), que no pasa por la
+    NetworkSecurityPolicy de Android salvo que el manifest declare la meta-data
+    `io.flutter.network-policy` (no la declaramos). La app sí valida en Dart que el host sea una IP
+    privada o un nombre .local (core/pairing.dart).
+  - Esta configuración sigue bloqueando HTTP en claro para todo lo nativo (WebViews, plugins), y
+    solo lo deja para nombres mDNS (*.local) y el emulador.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
