@@ -310,6 +310,40 @@ Control Rust Sonar from your phone on the same WiFi with the companion app in [`
 2. **Show pairing QR** and scan it from the app (*Pair → Scan QR*). The app can also find the PC by itself (mDNS `_rustsonar._tcp`), but it still needs the token from the QR.
 3. **Regenerate token** disconnects every paired phone.
 
+**You pair once.** The token and the on/off switch are saved on the PC, and the phone keeps the PC in its secure storage, so after a reboot or reopening Rust Sonar the app reconnects by itself. If the router gives the PC a new IP, the app finds it again over mDNS by its name and reconnects with the same token. You only pair again after *Regenerate token*, changing the port, or uninstalling.
+
+### Installing the app on your phone (Android)
+
+There's no store release yet: you build the APK and sideload it.
+
+**Option A: build it on your PC (Windows, PowerShell)**
+
+```powershell
+# 1. Android Studio (brings the Android SDK). Open it once and finish its setup wizard.
+winget install --id Google.AndroidStudio -e
+# 2. Flutter SDK (not on winget): clone the stable channel and add it to PATH.
+git clone https://github.com/flutter/flutter.git -b stable C:\src\flutter
+[Environment]::SetEnvironmentVariable('Path', $env:Path + ';C:\src\flutter\bin', 'User')
+# Open a NEW PowerShell window, then:
+flutter doctor --android-licenses      # accept the licenses
+flutter doctor                         # Android toolchain should be ✓
+# 3. Build the APK
+cd mobile
+powershell -ExecutionPolicy Bypass -File tool\bootstrap.ps1
+flutter build apk --release            # → mobile\build\app\outputs\flutter-apk\app-release.apk
+```
+
+**Option B: let GitHub build it.** The workflow [`.github/workflows/mobile-apk.yml`](.github/workflows/mobile-apk.yml) builds the APK on every change to `mobile/`. Download it from *Actions → App del celular (APK) → latest run → Artifacts → rust-sonar-remote-apk* (a .zip with the APK inside).
+
+**Put it on the phone**, either way:
+
+- **USB:** enable *Developer options → USB debugging* on the phone, plug it in and run `flutter install --release` from `mobile\`.
+- **Without cable:** copy `app-release.apk` to the phone (Drive, WhatsApp to yourself, USB file transfer…), open it and allow *Install unknown apps* for the app you opened it with. Play Protect may warn that it's an unknown developer: *More details → Install anyway*.
+
+Then: PC and phone on the same WiFi, turn on *Remote control* in Settings, open the app and scan the QR. The first time, the app asks for camera permission (for the QR) and Android may ask about nearby devices / local network.
+
+> APKs built on different machines are signed with different debug keys: to update the app from another build, uninstall the old one first (you'll have to pair again).
+
 **Firewall.** The installer adds inbound rules for TCP 7879 and UDP 5353 (mDNS) for `rust_sonar.exe`, **private networks only**, and removes them on uninstall. Your Windows network must be set to *Private*. If you change the port or run an unpacked build, Settings shows the equivalent `netsh` command.
 
 **Security.** The phone talks plain HTTP inside your LAN with a 256-bit bearer token (constant-time check). Only use it on networks you trust; anyone who can sniff your WiFi could see the token. From the phone you **can't** quit Rust Sonar, run the setup, touch devices, import configs or edit the full EQ: the remote listener has its own allowlist and returns `404` for everything else. Details and threat model: [`docs/remote/SPEC.md`](docs/remote/SPEC.md) · decision record: [`docs/adr/0001-remote-mode.md`](docs/adr/0001-remote-mode.md).

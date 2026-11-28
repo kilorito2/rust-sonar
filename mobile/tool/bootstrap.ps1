@@ -1,6 +1,7 @@
 # Prepara mobile/ para compilar: genera lo que falta de Android/iOS con `flutter create` (sin pisar
 # los archivos que ya están en el repo: AndroidManifest.xml, MainActivity.kt, network_security_config),
 # agrega las claves de iOS al Info.plist y asegura minSdk 24 (lo pide mobile_scanner).
+# Funciona en Windows y en Linux/macOS con pwsh (lo usa el CI: .github/workflows/mobile-apk.yml).
 # Uso (desde la raíz del repo o desde mobile/):  powershell -ExecutionPolicy Bypass -File mobile\tool\bootstrap.ps1
 $ErrorActionPreference = 'Stop'
 $mobile = Split-Path -Parent $PSScriptRoot
@@ -14,12 +15,12 @@ if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
 flutter create --org com.kilorito --project-name rust_sonar_remote --platforms android,ios .
 if ($LASTEXITCODE -ne 0) { throw "flutter create falló" }
 # El test de ejemplo que genera flutter create no aplica a esta app.
-Remove-Item test\widget_test.dart -ErrorAction SilentlyContinue
+Remove-Item test/widget_test.dart -ErrorAction SilentlyContinue
 
 # 2) iOS: permisos de red local, Bonjour y cámara.
-$plist = 'ios\Runner\Info.plist'
+$plist = 'ios/Runner/Info.plist'
 if ((Test-Path $plist) -and -not (Select-String -Path $plist -Pattern 'NSBonjourServices' -Quiet)) {
-    $keys = Get-Content tool\ios_info_plist_keys.xml -Raw
+    $keys = Get-Content tool/ios_info_plist_keys.xml -Raw
     $text = Get-Content $plist -Raw
     $i = $text.LastIndexOf('</dict>')
     $text = $text.Substring(0, $i) + $keys + $text.Substring($i)
@@ -28,7 +29,7 @@ if ((Test-Path $plist) -and -not (Select-String -Path $plist -Pattern 'NSBonjour
 }
 
 # 3) Android: minSdk 24 como mínimo.
-$gradle = 'android\app\build.gradle.kts'
+$gradle = 'android/app/build.gradle.kts'
 if (Test-Path $gradle) {
     $g = Get-Content $gradle -Raw
     if ($g -match 'minSdk = flutter\.minSdkVersion') {

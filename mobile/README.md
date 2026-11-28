@@ -30,11 +30,16 @@ flutter build apk --release
 # El APK queda en: mobile\build\app\outputs\flutter-apk\app-release.apk
 ```
 
-Instalarlo en un teléfono conectado por USB (con depuración USB activada):
+Si no querés instalar nada: el workflow `.github/workflows/mobile-apk.yml` compila el APK en
+GitHub con cada cambio en `mobile/` (*Actions → App del celular (APK) → Artifacts*).
 
-```powershell
-flutter install --release
-```
+Instalarlo en el teléfono:
+
+- **USB** (con *Depuración USB* activada): `flutter install --release`
+- **Sin cable:** copiar el APK al celular, abrirlo y permitir *Instalar apps desconocidas*.
+
+Instrucciones completas, paso a paso: [README principal → Installing the app on your phone](../README.md#installing-the-app-on-your-phone-android)
+o [en español](../docs/README.es.md#instalar-la-app-en-el-celular-android).
 
 > El `release` sale firmado con la clave de depuración (la que genera Flutter). Para publicarlo en
 > Google Play hace falta una clave propia: ver https://docs.flutter.dev/deployment/android#sign-the-app.
