@@ -94,6 +94,13 @@ async fn blocked_routes_are_404_even_with_token() {
         ("DELETE", "/api/state"),
         ("GET", "/api/../api/quit"),
         ("GET", "/api/state/"),
+        // Intentos de colarse en la allowlist.
+        ("POST", "/api/%71uit"),
+        ("POST", "/API/QUIT"),
+        ("POST", "//api/quit"),
+        ("POST", "/api/quit/"),
+        ("GET", "/api/channels/game/eq/../export"),
+        ("POST", "/api/remote/info/../../quit"),
     ] {
         let (code, _) = remote(&sh, method, uri, Some(TOKEN), Some("{}")).await;
         assert_eq!(code, StatusCode::NOT_FOUND, "{method} {uri}");

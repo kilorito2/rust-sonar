@@ -114,6 +114,8 @@ pub struct RemoteState {
 }
 
 pub fn remote_state(sh: &Shared) -> RemoteState {
+    // Primero las apps y después la configuración, sin tener los dos locks a la vez.
+    let playing: Vec<(String, bool)> = sh.apps.read().iter().map(|a| (a.name.to_ascii_lowercase(), a.error.is_none())).collect();
     let s = sh.settings.read();
     let channels = Channel::ALL
         .iter()
@@ -142,10 +144,9 @@ pub fn remote_state(sh: &Shared) -> RemoteState {
         .collect();
     // Una entrada por ejecutable (Chrome tiene varios procesos), con el canal al que va ahora.
     let mut apps: Vec<RemoteApp> = Vec::new();
-    for a in sh.apps.read().iter() {
-        let name = a.name.to_ascii_lowercase();
+    for (name, ok) in playing {
         if !apps.iter().any(|x| x.name == name) {
-            apps.push(RemoteApp { channel: EqTarget::Channel(s.route_for(&name)).key(), ok: a.error.is_none(), name });
+            apps.push(RemoteApp { channel: EqTarget::Channel(s.route_for(&name)).key(), ok, name });
         }
     }
     apps.sort_by(|a, b| a.name.cmp(&b.name));
