@@ -11,8 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-type AppState = Arc<Shared>;
-type ApiResult = Result<Json<Value>, (StatusCode, String)>;
+pub(crate) type AppState = Arc<Shared>;
+pub(crate) type ApiResult = Result<Json<Value>, (StatusCode, String)>;
 
 pub fn spawn(shared: Arc<Shared>) {
     std::thread::Builder::new()
@@ -53,6 +53,9 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/ui/settings", put(ui_settings))
         .route("/api/ui/hotkeys/pause", post(pause_hotkeys))
         .route("/api/ui/overlay/preview", post(preview_overlay))
+        // Modo remoto: QR, clientes conectados y regenerar token. Solo en este listener (127.0.0.1).
+        .route("/api/ui/remote", get(crate::remote::ui_remote))
+        .route("/api/ui/remote/regenerate", post(crate::remote::ui_regenerate))
         .with_state(shared)
 }
 
@@ -60,6 +63,8 @@ async fn serve(shared: Arc<Shared>) -> anyhow::Result<()> {
     let port = shared.settings.read().api_port;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     println!("[api] escuchando en http://127.0.0.1:{port}/api/state");
+    // Modo remoto (LAN): con él apagado esta tarea solo duerme, sin sockets ni timers.
+    tokio::spawn(crate::remote::supervise(shared.clone()));
     axum::serve(listener, router(shared)).await?;
     Ok(())
 }
@@ -113,8 +118,19 @@ async fn ui_meters(State(sh): State<AppState>, Query(q): Query<MetersQuery>) -> 
 }
 
 /// PUT /api/ui/settings: la ventana manda la configuración entera tras cada cambio.
-async fn ui_settings(State(sh): State<AppState>, Json(new): Json<crate::config::Settings>) -> StatusCode {
+/// El token del modo remoto es del motor: una copia vieja de la ventana no puede pisarlo (solo cambia
+/// con «Regenerar token»).
+async fn ui_settings(State(sh): State<AppState>, Json(mut new): Json<crate::config::Settings>) -> StatusCode {
+    let before = {
+        let s = sh.settings.read();
+        new.remote_token = s.remote_token.clone();
+        crate::remote::remote_fields(&s)
+    };
+    let remote_changed = crate::remote::remote_fields(&new) != before;
     sh.replace(new);
+    if remote_changed {
+        crate::remote::notify();
+    }
     StatusCode::NO_CONTENT
 }
 
@@ -149,12 +165,12 @@ async fn apps(State(sh): State<AppState>) -> Json<Value> {
 }
 
 #[derive(Deserialize)]
-struct ChannelBody {
+pub(crate) struct ChannelBody {
     channel: String,
 }
 
 /// PUT /api/apps/discord {"channel":"chat"}
-async fn set_app_channel(State(sh): State<AppState>, Path(name): Path<String>, Json(b): Json<ChannelBody>) -> ApiResult {
+pub(crate) async fn set_app_channel(State(sh): State<AppState>, Path(name): Path<String>, Json(b): Json<ChannelBody>) -> ApiResult {
     let ch = parse_channel(&b.channel)?;
     sh.update(|s| {
         s.app_routes.insert(name.to_ascii_lowercase(), ch);
@@ -163,7 +179,7 @@ async fn set_app_channel(State(sh): State<AppState>, Path(name): Path<String>, J
 }
 
 /// PATCH /api/master {"volume":0.8,"muted":false}
-async fn set_master(State(sh): State<AppState>, Json(b): Json<ChannelPatch>) -> ApiResult {
+pub(crate) async fn set_master(State(sh): State<AppState>, Json(b): Json<ChannelPatch>) -> ApiResult {
     sh.update(|s| {
         if let Some(v) = b.volume {
             s.master_volume = v.clamp(0.0, 1.0);
@@ -176,13 +192,13 @@ async fn set_master(State(sh): State<AppState>, Json(b): Json<ChannelPatch>) -> 
 }
 
 #[derive(Deserialize)]
-struct ChatMixBody {
+pub(crate) struct ChatMixBody {
     value: Option<f32>,
     enabled: Option<bool>,
 }
 
 /// PUT /api/chatmix {"value":-0.5}   (-1 = todo juego, 1 = todo chat)
-async fn set_chatmix(State(sh): State<AppState>, Json(b): Json<ChatMixBody>) -> ApiResult {
+pub(crate) async fn set_chatmix(State(sh): State<AppState>, Json(b): Json<ChatMixBody>) -> ApiResult {
     sh.update(|s| {
         if let Some(v) = b.value {
             s.chatmix = v.clamp(-1.0, 1.0);
@@ -218,7 +234,7 @@ async fn device_admin(sh: AppState, f: fn(&crate::state::Shared) -> anyhow::Resu
 }
 
 #[derive(Deserialize)]
-struct ChannelPatch {
+pub(crate) struct ChannelPatch {
     volume: Option<f32>,
     muted: Option<bool>,
     boost_db: Option<f32>,
@@ -286,7 +302,7 @@ async fn quit(State(sh): State<AppState>) -> ApiResult {
 }
 
 /// PATCH /api/channels/game {"volume":0.5,"muted":false}
-async fn patch_channel(State(sh): State<AppState>, Path(ch): Path<String>, Json(b): Json<ChannelPatch>) -> ApiResult {
+pub(crate) async fn patch_channel(State(sh): State<AppState>, Path(ch): Path<String>, Json(b): Json<ChannelPatch>) -> ApiResult {
     let ch = parse_channel(&ch)?;
     sh.update(|s| {
         let c = s.channel_mut(ch);
@@ -321,7 +337,7 @@ async fn set_eq(State(sh): State<AppState>, Path(ch): Path<String>, Json(eq): Js
 
 /// POST /api/channels/{game|chat|media|aux|mic}/eq/preset/{nombre}
 /// Vale tanto para presets integrados como para los guardados por el usuario.
-async fn set_eq_preset(State(sh): State<AppState>, Path((target, name)): Path<(String, String)>) -> ApiResult {
+pub(crate) async fn set_eq_preset(State(sh): State<AppState>, Path((target, name)): Path<(String, String)>) -> ApiResult {
     let t = EqTarget::parse(&target).ok_or((StatusCode::NOT_FOUND, trf!("canal desconocido: {target}", "unknown channel: {target}")))?;
     if !sh.update(|s| s.apply_preset(t, &name)) {
         return Err((StatusCode::NOT_FOUND, trf!("preset desconocido: {name}", "unknown preset: {name}")));
@@ -330,7 +346,7 @@ async fn set_eq_preset(State(sh): State<AppState>, Path((target, name)): Path<(S
 }
 
 #[derive(Deserialize)]
-struct MicPatch {
+pub(crate) struct MicPatch {
     enabled: Option<bool>,
     muted: Option<bool>,
     volume: Option<f32>,
@@ -348,7 +364,7 @@ struct MicPatch {
 }
 
 /// PATCH /api/mic {"muted":true}
-async fn patch_mic(State(sh): State<AppState>, Json(b): Json<MicPatch>) -> ApiResult {
+pub(crate) async fn patch_mic(State(sh): State<AppState>, Json(b): Json<MicPatch>) -> ApiResult {
     sh.update(|s| {
         let m = &mut s.mic;
         if let Some(v) = b.enabled { m.enabled = v }
@@ -369,16 +385,16 @@ async fn patch_mic(State(sh): State<AppState>, Json(b): Json<MicPatch>) -> ApiRe
 }
 
 #[derive(Deserialize)]
-struct StreamerPatch {
-    enabled: Option<bool>,
-    volume: Option<f32>,
-    muted: Option<bool>,
+pub(crate) struct StreamerPatch {
+    pub(crate) enabled: Option<bool>,
+    pub(crate) volume: Option<f32>,
+    pub(crate) muted: Option<bool>,
     /// ID del dispositivo de salida de la retransmisión ("" = sin asignar).
-    device: Option<String>,
+    pub(crate) device: Option<String>,
 }
 
 /// PATCH /api/streamer {"enabled":true,"volume":0.8,"muted":false}
-async fn patch_streamer(State(sh): State<AppState>, Json(b): Json<StreamerPatch>) -> ApiResult {
+pub(crate) async fn patch_streamer(State(sh): State<AppState>, Json(b): Json<StreamerPatch>) -> ApiResult {
     if let Some(id) = b.device.as_ref().filter(|id| !id.is_empty()) {
         if !sh.devices.read().outputs.iter().any(|d| &d.id == id) {
             return Err((StatusCode::NOT_FOUND, trf!("no existe la salida {id} (mira GET /api/devices)", "no output {id} (see GET /api/devices)")));
@@ -396,7 +412,7 @@ async fn patch_streamer(State(sh): State<AppState>, Json(b): Json<StreamerPatch>
 
 /// PATCH /api/streamer/channels/{game|chat|media|aux|mic} {"volume":0.5,"muted":false}: lo que manda
 /// ese canal (o el micro) a la retransmisión.
-async fn patch_stream_send(State(sh): State<AppState>, Path(ch): Path<String>, Json(b): Json<ChannelPatch>) -> ApiResult {
+pub(crate) async fn patch_stream_send(State(sh): State<AppState>, Path(ch): Path<String>, Json(b): Json<ChannelPatch>) -> ApiResult {
     let target = EqTarget::parse(&ch).ok_or((StatusCode::NOT_FOUND, trf!("canal desconocido: {ch} (game|chat|media|aux|mic)", "unknown channel: {ch} (game|chat|media|aux|mic)")))?;
     sh.update(|s| {
         let send = match target {
