@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Paleta de Rust Sonar (la misma que src/ui/theme.rs en escritorio).
 abstract final class SonarColors {

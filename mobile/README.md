@@ -17,9 +17,9 @@ sistema) y al abrirla se conecta sola, aunque la PC haya cambiado de IP.
 
 ## Compilar el APK desde Windows (PowerShell)
 
-Requisitos: [Flutter](https://docs.flutter.dev/get-started/install/windows) ≥ 3.44 (probado
-contra la API de Flutter 3.50 / Dart 3.14) con el Android SDK (Android Studio o `sdkmanager`) y
-un JDK 17+.
+Requisitos: [Flutter](https://docs.flutter.dev/get-started/install/windows) ≥ 3.47 (compilado
+y probado con Flutter 3.50.1 / Dart 3.14) con el Android SDK (Android Studio o `sdkmanager`) y
+un JDK 17+. Material viene del paquete `material_ui` (en Flutter 3.47 salió del SDK).
 
 ```powershell
 cd mobile
