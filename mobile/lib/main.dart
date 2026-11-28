@@ -1,12 +1,11 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show GlobalCupertinoLocalizations;
-import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/storage.dart';
 import 'l10n/app_localizations.dart';
 import 'state/providers.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/localization.dart';
 import 'ui/screens/pair_screen.dart';
 import 'ui/theme.dart';
 
@@ -29,12 +28,7 @@ class SonarRemoteApp extends ConsumerWidget {
       darkTheme: sonarTheme(),
       themeMode: ThemeMode.dark,
       locale: language == 'system' ? null : Locale(language),
-      localizationsDelegates: const [
-        L.delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: L.supportedLocales,
       home: const _Root(),
     );

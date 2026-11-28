@@ -10,7 +10,7 @@ class LEs extends L {
   LEs([String locale = 'es']) : super(locale);
 
   @override
-  String get navMixer => 'Mezclador';
+  String get navMixer => 'Mezcla';
 
   @override
   String get navMic => 'Mic';

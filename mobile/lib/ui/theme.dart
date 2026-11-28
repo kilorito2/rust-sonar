@@ -65,7 +65,8 @@ ThemeData sonarTheme() {
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: SonarColors.sidebar,
       indicatorColor: SonarColors.accent.withValues(alpha: 0.18),
-      labelTextStyle: WidgetStatePropertyAll(base.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w500)),
+      // Etiquetas cortas y en una sola línea (con 5 pestañas cada una tiene ~70 dp de ancho).
+      labelTextStyle: WidgetStatePropertyAll(base.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w500, fontSize: 11.5, letterSpacing: 0)),
     ),
     dividerTheme: const DividerThemeData(color: SonarColors.border, space: 1),
     inputDecorationTheme: const InputDecorationTheme(

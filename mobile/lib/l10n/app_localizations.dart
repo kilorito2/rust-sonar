@@ -100,7 +100,7 @@ abstract class L {
   /// No description provided for @navMixer.
   ///
   /// In es, this message translates to:
-  /// **'Mezclador'**
+  /// **'Mezcla'**
   String get navMixer;
 
   /// No description provided for @navMic.
