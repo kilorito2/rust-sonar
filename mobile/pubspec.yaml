@@ -1,7 +1,7 @@
 name: rust_sonar_remote
 description: Control remoto de Rust Sonar desde el celular (misma WiFi).
 publish_to: none
-version: 0.3.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ^3.13.0

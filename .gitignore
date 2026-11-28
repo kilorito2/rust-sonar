@@ -3,3 +3,5 @@
 /dist
 # Notas privadas de investigación (no se publican)
 /docs/analisis-interfaz.md
+# Caché de Python (scripts de installer/ y mobile/tool/)
+__pycache__/
