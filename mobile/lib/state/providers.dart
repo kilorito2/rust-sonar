@@ -7,6 +7,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/api_client.dart';
 import '../core/connection.dart';
+import '../core/discovery.dart';
 import '../core/models.dart';
 import '../core/pairing.dart';
 import '../core/storage.dart';
@@ -104,6 +105,18 @@ class PcsNotifier extends Notifier<PcsState> {
     await _store.setLastId(id);
   }
 
+  /// La PC cambió de dirección (otra IP por DHCP): misma PC y mismo token, host/puerto nuevos.
+  Future<void> relocate(String oldId, PcLink moved) async {
+    final pcs = [
+      for (final p in state.pcs)
+        if (p.id == oldId) moved else if (p.id != moved.id) p,
+    ];
+    final active = state.activeId == oldId ? moved.id : state.activeId;
+    state = PcsState(pcs: pcs, activeId: active, loaded: true);
+    await _store.save(pcs);
+    await _store.setLastId(active);
+  }
+
   Future<void> forget(String id) async {
     final pcs = state.pcs.where((p) => p.id != id).toList();
     final active = state.activeId == id ? null : state.activeId;
@@ -172,11 +185,22 @@ class RemoteController extends Notifier<RemoteView> {
         if (current()) state = state.copyWith(status: st, attempt: attempt);
       },
       isUnauthorized: () async => await api.probe() == 401,
+      relocate: () => _relocate(link),
     );
     if (_micMeters) conn.setMicMeters(true);
     // Arranca después de `build` (no se puede tocar `state` dentro de build).
     scheduleMicrotask(conn.start);
     return const RemoteView(status: ConnStatus.connecting);
+  }
+
+  /// Busca la PC por mDNS con el nombre del QR. Si está en otra IP/puerto, guarda la dirección
+  /// nueva: como `build` mira la PC activa, se rehace la conexión sola con el mismo token.
+  Future<bool> _relocate(PcLink link) async {
+    final found = await findPcByName(link.name);
+    if (found == null || !ref.mounted || !isLanHost(found.host)) return false;
+    if (found.host == link.host && found.port == link.port) return false;
+    await ref.read(pcsProvider.notifier).relocate(link.id, link.copyWith(host: found.host, port: found.port));
+    return true;
   }
 
   void _teardown() {

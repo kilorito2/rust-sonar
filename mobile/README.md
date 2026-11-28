@@ -12,7 +12,8 @@ como Codemagic / GitHub Actions con runner macOS).
 2. «Mostrar QR para emparejar».
 3. En el celular: **Escanear QR** (o elegir la PC que aparece en «En esta red» y pegar el token).
 
-La app guarda varias PCs (el token va al almacenamiento seguro del sistema).
+Se empareja **una sola vez**: la app guarda las PCs (el token va al almacenamiento seguro del
+sistema) y al abrirla se conecta sola, aunque la PC haya cambiado de IP.
 
 ## Compilar el APK desde Windows (PowerShell)
 
@@ -57,6 +58,11 @@ flutter install --release
   segundo plano) el micro de la PC vuelve a su modo «a demanda».
 - **Reconexión:** backoff exponencial 0,5 s → 15 s; si no llega nada en 4 s (WiFi cortada sin
   aviso) se cierra y reconecta; si el token ya no vale (401) deja de reintentar y pide emparejar.
+- **La PC cambió de IP** (el router le dio otra al reiniciar): tras el 2.º fallo seguido la app la
+  busca por mDNS con el nombre del QR, guarda la IP/puerto nuevos y reconecta con el mismo token,
+  sin volver a emparejar. Si no aparece, sigue reintentando y vuelve a buscarla cada ~1,5 min.
+  (Solo funciona con PCs emparejadas por QR o elegidas en «En esta red»: las cargadas a mano sin
+  nombre no se pueden reconocer.)
 
 ## Red y seguridad
 

@@ -188,4 +188,67 @@ void main() {
       expect(conn.status, ConnStatus.stopped);
     });
   });
+
+  test('cuándo se busca la PC en otra IP: al 2.º fallo y después cada 6', () {
+    expect([for (var f = 1; f <= 20; f++) if (shouldRelocate(f)) f], [2, 8, 14, 20]);
+  });
+
+  test('IP cambiada: tras 2 fallos busca la PC; si no la encuentra sigue con backoff', () {
+    fakeAsync((async) {
+      final calls = <Duration>[];
+      final statuses = <ConnStatus>[];
+      var tries = 0;
+      final conn = RemoteConnection(
+        link: link,
+        backoff: Backoff(jitter: 0),
+        connector: (_, _) async {
+          tries++;
+          throw Exception('no responde');
+        },
+        relocate: () async {
+          calls.add(async.elapsed);
+          await Future<void>.delayed(const Duration(seconds: 6)); // lo que tarda el mDNS
+          return false;
+        },
+        onState: (_) {},
+        onMeters: (_) {},
+        onStatus: (s, _) => statuses.add(s),
+      );
+      conn.start();
+      // Fallo 1 (0 ms) → espera 500 ms → fallo 2 → busca 6 s → espera 1 s → fallo 3 …
+      async.elapse(const Duration(seconds: 10));
+      expect(calls, [const Duration(milliseconds: 500)], reason: 'una sola búsqueda, no en cada reintento');
+      expect(statuses, contains(ConnStatus.searching));
+      expect(tries, greaterThanOrEqualTo(3));
+      unawaited(conn.stop());
+      async.flushMicrotasks();
+    });
+  });
+
+  test('IP cambiada y encontrada: reintenta enseguida (el dueño reabre con la IP nueva)', () {
+    fakeAsync((async) {
+      var tries = 0;
+      final attempts = <Duration>[];
+      final conn = RemoteConnection(
+        link: link,
+        backoff: Backoff(jitter: 0),
+        connector: (_, _) async {
+          tries++;
+          attempts.add(async.elapsed);
+          throw Exception('no responde');
+        },
+        relocate: () async => true,
+        onState: (_) {},
+        onMeters: (_) {},
+        onStatus: (_, _) {},
+      );
+      conn.start();
+      async.elapse(const Duration(milliseconds: 600));
+      // 0 ms, 500 ms (2.º fallo → la encuentra) y enseguida otro intento sin esperar el backoff.
+      expect(attempts.take(3), [Duration.zero, const Duration(milliseconds: 500), const Duration(milliseconds: 500)]);
+      unawaited(conn.stop());
+      async.flushMicrotasks();
+      expect(tries, 3);
+    });
+  });
 }

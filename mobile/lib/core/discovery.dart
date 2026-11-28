@@ -75,3 +75,24 @@ class PcDiscovery {
     await _MulticastLock.release();
   }
 }
+
+/// Busca por mDNS una PC con ese nombre (el de su QR) durante [timeout]. Sirve para encontrar
+/// una PC ya emparejada cuando el router le dio otra IP. null si no aparece.
+Future<DiscoveredPc?> findPcByName(String name, {Duration timeout = const Duration(seconds: 6)}) async {
+  final want = name.trim().toLowerCase();
+  if (want.isEmpty) return null;
+  final discovery = PcDiscovery();
+  final found = Completer<DiscoveredPc?>();
+  try {
+    await discovery.start((pcs) {
+      for (final pc in pcs) {
+        if (pc.name.trim().toLowerCase() == want && !found.isCompleted) found.complete(pc);
+      }
+    });
+    return await found.future.timeout(timeout, onTimeout: () => null);
+  } catch (_) {
+    return null; // sin mDNS (permiso, red): se sigue reintentando en la IP guardada
+  } finally {
+    await discovery.stop();
+  }
+}

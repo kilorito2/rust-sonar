@@ -14,6 +14,7 @@
   "pcPaused": "Rust Sonar está en pausa: SteelSeries GG está usando los dispositivos.",
   "statusConnecting": "Conectando con la PC…",
   "statusReconnecting": "Sin conexión con la PC. Reintentando…",
+  "statusSearching": "La PC no responde en su IP de siempre: buscándola en la red…",
   "statusUnauthorized": "La PC ya no acepta este celular (se regeneró el token). Volvé a emparejar.",
   "statusStopped": "Desconectado.",
   "reconnect": "Reconectar",

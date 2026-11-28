@@ -33,6 +33,7 @@ class ConnectionBanner extends ConsumerWidget {
       ConnStatus.connected => (view.state?.paused == true ? l.pcPaused : null, SonarColors.warn, false),
       ConnStatus.connecting => (l.statusConnecting, SonarColors.text2, false),
       ConnStatus.reconnecting => (l.statusReconnecting, SonarColors.warn, true),
+      ConnStatus.searching => (l.statusSearching, SonarColors.warn, false),
       ConnStatus.unauthorized => (l.statusUnauthorized, SonarColors.danger, false),
       ConnStatus.stopped => (l.statusStopped, SonarColors.text3, true),
     };
@@ -45,7 +46,7 @@ class ConnectionBanner extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: Row(children: [
-                  if (view.status == ConnStatus.connecting || view.status == ConnStatus.reconnecting)
+                  if (view.status == ConnStatus.connecting || view.status == ConnStatus.reconnecting || view.status == ConnStatus.searching)
                     Padding(
                       padding: const EdgeInsets.only(right: 10),
                       child: SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2, color: color)),

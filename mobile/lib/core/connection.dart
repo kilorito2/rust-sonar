@@ -38,7 +38,11 @@ class _IoLink implements WsLink {
   Future<void> close() async => _c.sink.close();
 }
 
-enum ConnStatus { connecting, connected, reconnecting, unauthorized, stopped }
+enum ConnStatus { connecting, connected, reconnecting, searching, unauthorized, stopped }
+
+/// En qué fallos seguidos se intenta encontrar la PC en otra IP: al segundo y después cada 6
+/// (con el backoff al tope, ~1,5 min), para no buscar por mDNS en cada reintento.
+bool shouldRelocate(int failures) => failures == 2 || (failures > 2 && (failures - 2) % 6 == 0);
 
 /// Mantiene el WebSocket con la PC: reconecta solo con backoff exponencial, detecta conexiones
 /// muertas (sin mensajes en [staleAfter]: los vúmetros llegan a 20 Hz) y reenvía la suscripción
@@ -50,6 +54,7 @@ class RemoteConnection {
     required this.onMeters,
     required this.onStatus,
     this.isUnauthorized,
+    this.relocate,
     WsConnector? connector,
     Backoff? backoff,
     this.staleAfter = const Duration(seconds: 4),
@@ -64,6 +69,11 @@ class RemoteConnection {
 
   /// Tras un fallo: ¿fue por el token? (p. ej. un GET que da 401). Si sí, deja de reintentar.
   final Future<bool> Function()? isUnauthorized;
+
+  /// La PC no responde en su IP guardada: buscarla en la red (mDNS, por nombre). Devuelve true si
+  /// la encontró en otra dirección y la guardó; entonces quien creó esta conexión abre otra con
+  /// la dirección nueva (y esta se detiene).
+  final Future<bool> Function()? relocate;
   final Duration staleAfter;
   final Duration pingEvery;
 
@@ -76,6 +86,9 @@ class RemoteConnection {
   /// cuenta y no reconecta (si no, un stop+start rápido abriría dos WebSockets).
   int _generation = 0;
   bool _micMeters = false;
+
+  /// Intentos fallidos seguidos (se reinicia al conectar).
+  int _failures = 0;
   WsLink? _ws;
   Timer? _watchdog;
   Timer? _ping;
@@ -128,6 +141,7 @@ class RemoteConnection {
         }
         _ws = ws;
         _backoff.reset();
+        _failures = 0;
         _setStatus(ConnStatus.connected);
         if (_micMeters) ws.send(subscribeMessage(micMeters: true));
         _ping = Timer.periodic(pingEvery, (_) => _ws?.send(pingMessage));
@@ -156,6 +170,19 @@ class RemoteConnection {
         return;
       }
       onMeters(Meters.zero); // que los vúmetros no se queden congelados
+      _failures++;
+      // ¿Cambió la IP de la PC (DHCP)? Se busca por mDNS con el mismo nombre.
+      if (relocate != null && shouldRelocate(_failures)) {
+        _setStatus(ConnStatus.searching);
+        final moved = await relocate!();
+        if (!alive()) break;
+        if (moved) {
+          // La dirección nueva ya está guardada: el dueño de esta conexión abre otra con ella.
+          // Mientras tanto, se reintenta enseguida.
+          _backoff.reset();
+          continue;
+        }
+      }
       _setStatus(ConnStatus.reconnecting);
       await _sleep(_backoff.next());
     }
