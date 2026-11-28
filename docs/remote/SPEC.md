@@ -235,11 +235,15 @@ uno, Ajustes muestra un selector (`remote_iface`).
 
 ## 8. Criterios de aceptación
 
-- [x] Modo apagado: sin socket en 7879, sin mDNS, sin hilo nuevo (verificado con `Get-NetTCPConnection` y el número de hilos).
-- [x] Sin token / token malo → `401`; token bueno → `200`.
-- [x] `/api/quit`, `/api/setup`, `/api/devices/*`, `/api/import`, `/api/ui/*`, `PUT …/eq` remotos → `404`.
-- [x] Config vieja sin campos `remote_*` carga.
-- [x] Payload del QR bien formado (test).
-- [x] Prender/apagar desde Ajustes levanta/baja el listener y el mDNS sin reiniciar.
-- [x] Regenerar token corta a los clientes existentes.
-- [ ] Prueba real con un Android por WiFi (pendiente: ver PR).
+Verificado en la rama (Windows 11, build release, 2026-11-28):
+
+- [x] Modo apagado: sin socket en 7879, sin mDNS, sin hilo nuevo (`Get-NetTCPConnection`, `netstat`, número de hilos).
+- [x] Sin token / token malo → `401`; token bueno → `200` (tests + `curl.exe` contra la IP LAN + Postman/newman).
+- [x] `/api/quit`, `/api/setup`, `/api/devices/*`, `/api/import`, `/api/ui/*`, `PUT …/eq` remotos → `404` (y la app sigue viva).
+- [x] Config vieja sin campos `remote_*` carga (test).
+- [x] Payload del QR bien formado (test) y el QR de la pantalla decodifica exactamente al payload (OpenCV sobre una captura).
+- [x] Prender/apagar levanta/baja el listener y el mDNS sin reiniciar (por `PUT /api/ui/settings`, el mismo camino que la ventana).
+- [x] mDNS visible desde otro cliente mDNS (`browse_live`) con TXT `v=1`, `name=…` y sin token.
+- [x] WebSocket: `state` al conectar, vúmetros a 20 Hz, `pong`, `subscribe mic_meters` despierta el micro y al irse vuelve a «a demanda».
+- [x] Regenerar token corta los WebSockets abiertos y el token viejo pasa a `401`.
+- [ ] Prueba real con un Android por WiFi (pendiente: la app Flutter no se pudo compilar en esta máquina).

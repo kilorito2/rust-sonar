@@ -20,6 +20,7 @@ and do it all with **~5 MB of RAM** in the background.
 [How it works](#how-it-works) ·
 [Getting started](#getting-started) ·
 [REST API](#rest-api) ·
+[Mobile remote](#mobile-remote) ·
 [Español](docs/README.es.md)
 
 <br>
@@ -77,6 +78,7 @@ and do it all with **~5 MB of RAM** in the background.
 - **Tidy up Windows devices**: renames the virtual devices to *Rust Sonar - Game / Chat / …* and hides the clutter. It can be undone.
 - **Custom installer**, start with Windows, single instance, clean uninstall.
 - **Local REST API** for Stream Deck, scripts or a web page.
+- **Phone remote** (optional, off by default): faders, meters, ChatMix, mic mute, EQ presets and streamer mode from an Android app over your home WiFi. Pair by QR.
 
 </td>
 </tr>
@@ -284,6 +286,36 @@ POST   /api/quit                                  clean shutdown
 Invoke-RestMethod -Method Patch http://127.0.0.1:7878/api/mic -ContentType application/json -Body '{"muted":true}'
 ```
 
+**Remote listener** (`0.0.0.0:7879`, only with *Remote control* on, `Authorization: Bearer <token>`). Same bodies as above; every change answers with a trimmed `RemoteState` (no device IDs, paths or token):
+
+```http
+GET    /api/remote/info                           no token: app, version, PC name, auth scheme
+GET    /api/state | /api/apps                     RemoteState / apps and their channel
+PATCH  /api/master · PUT /api/chatmix · PATCH /api/channels/{ch} · PATCH /api/mic
+POST   /api/channels/{ch|mic}/eq/preset/{name}
+PATCH  /api/streamer (no "device") · PATCH /api/streamer/channels/{ch|mic}
+PUT    /api/apps/{exe}
+GET    /api/remote/ws                             WebSocket: state on change, meters at 20 Hz
+```
+
+Full contract: [`docs/remote/openapi.yaml`](docs/remote/openapi.yaml). Postman collection: [`docs/remote/postman/`](docs/remote/postman/). The window uses two more local-only routes, `GET /api/ui/remote` and `POST /api/ui/remote/regenerate`.
+
+---
+
+## <a id="mobile-remote" href="#mobile-remote"><img src="assets/readme/icons/plugs.svg" width="26" height="26" align="top" alt=""></a> Mobile remote
+
+Control Rust Sonar from your phone on the same WiFi with the companion app in [`mobile/`](mobile/README.md) (Flutter; Android first, iOS needs a Mac to build).
+
+1. **Settings → Remote control → Allow control from your phone.** Off by default: while it's off nothing listens on the network, there's no mDNS and no extra thread.
+2. **Show pairing QR** and scan it from the app (*Pair → Scan QR*). The app can also find the PC by itself (mDNS `_rustsonar._tcp`), but it still needs the token from the QR.
+3. **Regenerate token** disconnects every paired phone.
+
+**Firewall.** The installer adds inbound rules for TCP 7879 and UDP 5353 (mDNS) for `rust_sonar.exe`, **private networks only**, and removes them on uninstall. Your Windows network must be set to *Private*. If you change the port or run an unpacked build, Settings shows the equivalent `netsh` command.
+
+**Security.** The phone talks plain HTTP inside your LAN with a 256-bit bearer token (constant-time check). Only use it on networks you trust; anyone who can sniff your WiFi could see the token. From the phone you **can't** quit Rust Sonar, run the setup, touch devices, import configs or edit the full EQ: the remote listener has its own allowlist and returns `404` for everything else. Details and threat model: [`docs/remote/SPEC.md`](docs/remote/SPEC.md) · decision record: [`docs/adr/0001-remote-mode.md`](docs/adr/0001-remote-mode.md).
+
+Memory measured on the release build (Windows 11, private bytes): **5.1 MB** with remote off, **5.9 MB** with remote on and no phone connected, **6.9 MB** with one phone on the mic screen (that also wakes the mic processing).
+
 ---
 
 ## <a id="project-structure" href="#project-structure"><img src="assets/readme/icons/tree.svg" width="26" height="26" align="top" alt=""></a> Project structure
@@ -295,6 +327,7 @@ src/
 ├── config.rs            settings model and JSON persistence (%APPDATA%\RustSonar)
 ├── state.rs             shared state: RwLock + atomics, wakers
 ├── api.rs               REST API (axum, single-threaded tokio)
+├── remote/              phone remote: LAN listener, token auth, allowlist, WebSocket, mDNS, QR
 ├── system.rs            single instance, autostart, window helpers
 ├── tray.rs              Win32 tray icon
 ├── hotkeys.rs           keys allowed in shortcuts (name ↔ virtual key ↔ egui key)
@@ -311,11 +344,12 @@ src/
 ├── dsp/                 biquads, EQ, compressor, gate, reverb, spatial (5.1/7.1 → binaural)
 └── ui/                  egui views: mixer, channel, mic, settings, EQ editor, widgets
 installer/               Inno Setup script, custom egui installer, signing scripts
+mobile/                  Flutter companion app (Rust Sonar Remote)
 docs/                    notes, Spanish README, media generator
 ```
 
 ```powershell
-cargo test                                      # 59 unit tests
+cargo test                                      # unit tests (103 + 17 that need real hardware)
 cargo test --release -- --ignored --nocapture   # probes against real hardware
 ```
 
