@@ -1,0 +1,100 @@
+{
+  "@@locale": "es",
+  "navMixer": "Mezclador",
+  "navMic": "Mic",
+  "navEq": "EQ",
+  "navStreamer": "Streamer",
+  "navApps": "Apps",
+  "channelGame": "Juego",
+  "channelChat": "Chat",
+  "channelMedia": "Media",
+  "channelAux": "Aux",
+  "channelMic": "Micrófono",
+  "master": "Master",
+  "pcPaused": "Rust Sonar está en pausa: SteelSeries GG está usando los dispositivos.",
+  "statusConnecting": "Conectando con la PC…",
+  "statusReconnecting": "Sin conexión con la PC. Reintentando…",
+  "statusUnauthorized": "La PC ya no acepta este celular (se regeneró el token). Volvé a emparejar.",
+  "statusStopped": "Desconectado.",
+  "reconnect": "Reconectar",
+  "repair": "Emparejar",
+  "mute": "Silenciar",
+  "unmute": "Activar sonido",
+  "actionFailed": "No se pudo aplicar el cambio. ¿Sigue conectada la PC?",
+  "chatmix": "ChatMix",
+  "chatmixBalanced": "Equilibrado",
+  "micDisabled": "El micrófono está apagado en Rust Sonar (actívalo en la PC).",
+  "micMuted": "Micro silenciado",
+  "micLive": "Micro abierto",
+  "micTapToMute": "Tocá el botón para silenciar o activar",
+  "micLevel": "Nivel del micro",
+  "noiseSuppression": "Supresión de ruido (IA)",
+  "noiseSuppressionHint": "Quita teclado, ventilador y ruido de fondo",
+  "eqHint": "Elegí un preset por canal. Los tuyos (guardados en la PC) aparecen al final.",
+  "presetModified": "«{name}» con cambios",
+  "@presetModified": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "personal": "Personal",
+  "stream": "Stream",
+  "streamerEnabled": "Modo streamer",
+  "streamerHint": "Una segunda mezcla para tu público, con su propio volumen por canal",
+  "streamerUnavailable": "Elegí la salida de retransmisión en la PC para usarlo",
+  "streamMix": "Mezcla de retransmisión",
+  "micToStream": "Micrófono",
+  "appsEmpty": "Ninguna app está sonando en la PC ahora mismo.",
+  "appError": "Windows no dejó capturar o enrutar esta app",
+  "errNotRustSonar": "Ese QR no es de Rust Sonar.",
+  "errVersion": "Ese QR es de una versión más nueva de Rust Sonar: actualizá la app.",
+  "errHost": "La dirección no es válida.",
+  "errPort": "El puerto tiene que ser un número entre 1 y 65535.",
+  "errToken": "El token no es válido (copialo de Ajustes → Control remoto).",
+  "pairTitle": "Emparejar con la PC",
+  "pairSubtitle": "En la PC: Rust Sonar → Ajustes → Control remoto → «Permitir control desde el celular» y «Mostrar QR». El celular tiene que estar en la misma WiFi.",
+  "scanQr": "Escanear QR",
+  "manualEntry": "Ingresar a mano",
+  "savedPcs": "PCs guardadas",
+  "foundOnNetwork": "En esta red",
+  "searching": "Buscando PCs con Rust Sonar…",
+  "noneFound": "No encontré ninguna. Usá el QR o la IP que muestra Ajustes.",
+  "needsToken": "falta el token",
+  "host": "IP de la PC",
+  "port": "Puerto",
+  "token": "Token",
+  "tokenHelp": "Es la clave que va en el QR",
+  "connect": "Conectar",
+  "scanTitle": "Escanear QR",
+  "scanHint": "Apuntá al QR de Ajustes → Control remoto",
+  "cameraError": "No se puede usar la cámara. Revisá el permiso o ingresá los datos a mano.",
+  "settingsTitle": "Ajustes",
+  "connectedTo": "Conectado a {address}",
+  "@connectedTo": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "changePc": "Cambiar de PC",
+  "forget": "Olvidar esta PC",
+  "forgetConfirm": "Se borra «{name}» y su token de este celular.",
+  "@forgetConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "cancel": "Cancelar",
+  "language": "Idioma",
+  "languageSystem": "El del sistema",
+  "keepScreenOn": "Mantener la pantalla encendida",
+  "keepScreenOnHint": "Útil con el celular apoyado junto al teclado",
+  "haptics": "Vibrar al silenciar",
+  "hapticsHint": "Una vibración corta al tocar un mute",
+  "securityNote": "La conexión va sin cifrar dentro de tu WiFi: usala solo en redes de confianza. Desde el celular no se puede cerrar Rust Sonar ni tocar dispositivos."
+}
