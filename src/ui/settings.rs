@@ -8,10 +8,16 @@ use crate::config::{Channel, HotkeyAction, MuteTarget, OverlayCorner, Settings};
 use crate::hotkeys;
 use crate::state::DeviceInfo;
 use crate::virtual_devices::{self as vdev, Role};
-use eframe::egui::{self, Align, CornerRadius, Layout, Margin, RichText, Stroke, Ui};
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke, Ui};
+use std::time::{Duration, Instant};
 
 impl SonarApp {
     pub(super) fn settings_view(&mut self, ui: &mut Ui, s: &mut Settings) {
+        let remote_first = super::remote_capture();
+        if remote_first {
+            self.remote_card(ui, s);
+            ui.add_space(16.0);
+        }
         self.virtual_devices_card(ui, s);
         ui.add_space(16.0);
         self.apps_card(ui, s);
@@ -22,6 +28,10 @@ impl SonarApp {
         ui.add_space(16.0);
         api_card(ui, s);
         ui.add_space(16.0);
+        if !remote_first {
+            self.remote_card(ui, s);
+            ui.add_space(16.0);
+        }
         self.uninstall_card(ui);
     }
 
@@ -530,6 +540,254 @@ impl SonarApp {
             crate::request_quit(&self.shared);
         }
         });
+    }
+}
+
+impl SonarApp {
+    /// Control remoto: emparejar el celular con un QR. Apagado por defecto; con él apagado el motor
+    /// no abre ningún puerto en la red.
+    fn remote_card(&mut self, ui: &mut Ui, s: &mut Settings) {
+        // El estado del motor (QR, celulares conectados) se pide una vez por segundo y solo
+        // mientras esta vista está a la vista.
+        if self.remote_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+            self.remote_fetched = Some(Instant::now());
+            super::client::fetch_remote(s.api_port, false, self.remote_info.clone(), self.remote_busy.clone());
+        }
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let info = self.remote_info.lock().clone();
+
+        card(ui, s.remote_enabled.then_some(ACCENT), false, |ui| {
+            section_header(
+                ui,
+                icons::DEVICE_MOBILE,
+                tr!("Control remoto", "Remote control"),
+                Some(tr!("Maneja el mezclador desde el celular, por la WiFi de tu casa", "Control the mixer from your phone over your home WiFi")),
+            );
+            let toggled = widgets::toggle_row(
+                ui,
+                &mut s.remote_enabled,
+                tr!("Permitir control desde el celular", "Allow control from your phone"),
+                tr!(
+                    "Abre un puerto en tu red local y se anuncia para que la app lo encuentre. Apagado, no se abre nada",
+                    "Opens a port on your local network and announces itself so the app can find it. When off, nothing is opened"
+                ),
+            );
+            if toggled.changed() {
+                self.remote_fetched = None;
+                self.show_qr = false;
+                self.confirm_regen = false;
+            }
+            if !s.remote_enabled {
+                return;
+            }
+            ui.add_space(10.0);
+
+            // Recién prendido: el motor tarda un momento en abrir el puerto.
+            let Some(info) = info.filter(|i| i.enabled && (i.status.running || i.status.error.is_some())) else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(tr!("Iniciando…", "Starting…")).color(TEXT_2));
+                });
+                return;
+            };
+            if let Some(err) = &info.status.error {
+                widgets::notice(ui, icons::WARNING, DANGER, err);
+                ui.add_space(8.0);
+            }
+
+            ui.horizontal_top(|ui| {
+                // QR (oculto hasta que se pide: lleva el token).
+                ui.vertical(|ui| {
+                    ui.set_width(236.0);
+                    match &info.pair_url {
+                        Some(url) if self.show_qr => {
+                            self.qr_image(ui, url, 224.0);
+                            if secondary_button(ui, icons::CLOSE, tr!("Ocultar QR", "Hide QR"), true).clicked() {
+                                self.show_qr = false;
+                            }
+                        }
+                        Some(_) => {
+                            qr_placeholder(ui, 236.0);
+                            ui.add_space(6.0);
+                            if primary_button(ui, icons::QR_CODE, tr!("Mostrar QR para emparejar", "Show pairing QR")).on_hover_text(tr!("Lleva la clave de acceso: no lo muestres en un directo", "It carries the access key: don't show it on stream")).clicked() {
+                                self.show_qr = true;
+                            }
+                        }
+                        None => wrapped_notice(ui, icons::WIFI, WARN, tr!("No encuentro una red local (WiFi o cable) para emparejar.", "Can't find a local network (WiFi or cable) to pair over.")),
+                    }
+                });
+                ui.add_space(18.0);
+
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(tr!("Escanea el código con la app Rust Sonar Remote", "Scan the code with the Rust Sonar Remote app")).font(semibold(14.0)));
+                    ui.label(RichText::new(tr!("En el celular: Emparejar › Escanear QR. Tiene que estar en la misma WiFi que esta PC.", "On your phone: Pair › Scan QR. It must be on the same WiFi as this PC.")).size(12.0).color(TEXT_3));
+                    ui.add_space(8.0);
+                    let port = info.status.port;
+                    egui::Grid::new("remote_info").num_columns(2).spacing([18.0, 8.0]).show(ui, |ui| {
+                        ui.label(RichText::new(tr!("PC", "PC")).color(TEXT_2));
+                        ui.label(RichText::new(&info.name).font(medium(13.5)));
+                        ui.end_row();
+
+                        ui.label(RichText::new(tr!("Dirección", "Address")).color(TEXT_2));
+                        let addr = info.status.ip.map(|ip| format!("{ip}:{port}")).unwrap_or_else(|| format!("—:{port}"));
+                        ui.label(RichText::new(addr).monospace().color(TEXT));
+                        ui.end_row();
+
+                        ui.label(RichText::new(tr!("Red", "Network")).color(TEXT_2));
+                        if info.interfaces.len() > 1 || s.remote_iface.is_some() {
+                            let current = info.iface.clone().unwrap_or_else(|| tr!("Ninguna", "None").into());
+                            let selected = if s.remote_iface.is_none() { trf!("Automática ({current})", "Automatic ({current})") } else { current };
+                            egui::ComboBox::from_id_salt("remote_iface").selected_text(selected).width(240.0).show_ui(ui, |ui| {
+                                ui.selectable_value(&mut s.remote_iface, None, tr!("Automática", "Automatic"));
+                                for i in &info.interfaces {
+                                    ui.selectable_value(&mut s.remote_iface, Some(i.name.clone()), format!("{}  ·  {}", i.name, i.ip));
+                                }
+                            });
+                        } else {
+                            ui.label(RichText::new(format!("{}  {}", icons::WIFI, info.iface.as_deref().unwrap_or("—"))).color(TEXT));
+                        }
+                        ui.end_row();
+
+                        ui.label(RichText::new(tr!("Puerto", "Port")).color(TEXT_2));
+                        ui.horizontal(|ui| {
+                            ui.add(egui::DragValue::new(&mut s.remote_port).range(1024..=65535).speed(0.0));
+                            ui.label(RichText::new(tr!("se aplica al momento", "applies right away")).size(12.0).color(TEXT_3));
+                        });
+                        ui.end_row();
+
+                        ui.label(RichText::new(tr!("Celulares", "Phones")).color(TEXT_2));
+                        let n = info.clients;
+                        let (text, color) = match n {
+                            0 => (tr!("Ninguno conectado", "None connected").to_string(), TEXT_3),
+                            1 => (tr!("1 conectado ahora", "1 connected now").to_string(), OK),
+                            n => (trf!("{n} conectados ahora", "{n} connected now"), OK),
+                        };
+                        widgets::pill(ui, &text, color).on_hover_text(trf!("Como mucho {} a la vez", "At most {} at a time", info.max_clients));
+                        ui.end_row();
+
+                        ui.label(RichText::new(tr!("Descubrimiento", "Discovery")).color(TEXT_2));
+                        if info.status.mdns {
+                            widgets::pill(ui, tr!("Visible en la red (mDNS)", "Visible on the network (mDNS)"), ACCENT);
+                        } else {
+                            widgets::pill(ui, tr!("Sin mDNS: usa el QR o la IP", "No mDNS: use the QR or the IP"), WARN);
+                        }
+                        ui.end_row();
+                    });
+
+                    ui.add_space(12.0);
+                    if !self.confirm_regen {
+                        let regen = secondary_button(ui, icons::REFRESH, tr!("Regenerar token", "Regenerate token"), true);
+                        if regen.on_hover_text(tr!("Crea una clave nueva: los celulares emparejados dejan de funcionar", "Creates a new key: paired phones stop working")).clicked() {
+                            self.confirm_regen = true;
+                        }
+                    } else {
+                        wrapped_notice(ui, icons::WARNING, WARN, tr!("Los celulares emparejados se van a desconectar y tendrán que volver a escanear el QR.", "Paired phones will be disconnected and will have to scan the QR again."));
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if widgets::danger_button(ui, icons::REFRESH, tr!("Sí, regenerar", "Yes, regenerate")).clicked() {
+                                self.confirm_regen = false;
+                                self.remote_qr = None;
+                                super::client::fetch_remote(s.api_port, true, self.remote_info.clone(), self.remote_busy.clone());
+                            }
+                            if secondary_button(ui, icons::CLOSE, tr!("Cancelar", "Cancel"), true).clicked() {
+                                self.confirm_regen = false;
+                            }
+                        });
+                    }
+                });
+            });
+
+            ui.add_space(12.0);
+            firewall_notice(ui, &info);
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(
+                RichText::new(trf!(
+                    "{}  Va sin cifrar (HTTP) dentro de tu red: actívalo solo en redes de confianza. Desde el celular no se puede cerrar Rust Sonar, tocar dispositivos ni importar nada.",
+                    "{}  It's unencrypted (HTTP) inside your network: only turn it on in networks you trust. From the phone you can't quit Rust Sonar, change devices or import anything.",
+                    icons::LOCK
+                ))
+                .size(12.0)
+                .color(TEXT_3),
+            ).wrap());
+        });
+    }
+
+    /// El QR como textura de egui (se regenera solo si cambia el payload).
+    fn qr_image(&mut self, ui: &mut Ui, url: &str, size: f32) {
+        if self.remote_qr.as_ref().is_none_or(|(u, _)| u != url) {
+            self.remote_qr = crate::remote::qr::matrix(url).map(|(w, dark)| {
+                // 4 módulos de margen blanco: sin ellos muchas cámaras no lo leen.
+                const QUIET: usize = 4;
+                let n = w + 2 * QUIET;
+                let mut px = vec![Color32::WHITE; n * n];
+                for (i, _) in dark.iter().enumerate().filter(|(_, d)| **d) {
+                    px[(i / w + QUIET) * n + i % w + QUIET] = BG;
+                }
+                let tex = ui.ctx().load_texture("remote-qr", egui::ColorImage::new([n, n], px), egui::TextureOptions::NEAREST);
+                (url.to_string(), tex)
+            });
+        }
+        if let Some((_, tex)) = &self.remote_qr {
+            egui::Frame::new().fill(Color32::WHITE).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(6)).show(ui, |ui| {
+                ui.add(egui::Image::new((tex.id(), egui::vec2(size, size))));
+            });
+        }
+    }
+}
+
+/// Hueco del QR mientras está oculto.
+fn qr_placeholder(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(12), SURFACE_2);
+    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
+    p.text(rect.center(), egui::Align2::CENTER_CENTER, icons::QR_CODE, theme::icon(64.0), TEXT_3);
+}
+
+/// Como `widgets::notice`, pero el texto salta de línea (los avisos largos no ensanchan la tarjeta).
+fn wrapped_notice(ui: &mut Ui, icon: &str, color: Color32, text: &str) {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.10))
+        .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(icon).font(theme::icon(15.0)).color(color));
+                ui.add(egui::Label::new(RichText::new(text).size(12.5).color(TEXT)).wrap());
+            });
+        });
+}
+
+/// Aviso del firewall: la regla del instalador cubre el puerto 7879 en redes privadas.
+fn firewall_notice(ui: &mut Ui, info: &crate::remote::UiInfo) {
+    let port = info.status.port;
+    let rule_ok = info.status.firewall_rule == Some(true) && port == 7879;
+    if rule_ok {
+        ui.label(RichText::new(trf!("{}  Firewall: permitido en redes privadas (regla del instalador).", "{}  Firewall: allowed on private networks (installer rule).", icons::SHIELD)).size(12.0).color(TEXT_3));
+        return;
+    }
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "rust_sonar.exe".into());
+    let cmd = format!(
+        "netsh advfirewall firewall add rule name=\"{}\" dir=in action=allow protocol=TCP localport={port} profile=private program=\"{exe}\" & \
+         netsh advfirewall firewall add rule name=\"{}\" dir=in action=allow protocol=UDP localport=5353 profile=private program=\"{exe}\"",
+        crate::remote::FIREWALL_RULE_TCP,
+        crate::remote::FIREWALL_RULE_MDNS,
+    );
+    wrapped_notice(
+        ui,
+        icons::SHIELD,
+        WARN,
+        &trf!(
+            "Si el celular no conecta: la red de Windows tiene que estar como «Privada» y el firewall tiene que dejar pasar el puerto {port}. \
+             Windows lo pregunta la primera vez (marca «Redes privadas»), o copia el comando y ejecútalo en una consola de administrador.",
+            "If the phone can't connect: the Windows network must be set to “Private” and the firewall must allow port {port}. \
+             Windows asks the first time (tick “Private networks”), or copy the command and run it in an administrator console."
+        ),
+    );
+    ui.add_space(6.0);
+    if secondary_button(ui, icons::SHIELD, tr!("Copiar comando del firewall", "Copy firewall command"), true).on_hover_text(cmd.clone()).clicked() {
+        ui.ctx().copy_text(cmd);
     }
 }
 
