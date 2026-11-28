@@ -1,0 +1,53 @@
+# Compila la app del celular (mobile/) y deja el APK para descargar en la pestaña Actions.
+# Así no hace falta instalar Flutter ni el Android SDK en la PC.
+name: App del celular (APK)
+
+on:
+  push:
+    paths: ["mobile/**", ".github/workflows/mobile-apk.yml"]
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/mobile-apk.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.1
+          cache: true
+
+      - name: Preparar el proyecto (android/ios que faltan, pub get, gen-l10n)
+        shell: pwsh
+        run: ./tool/bootstrap.ps1
+
+      - name: Análisis
+        run: flutter analyze
+
+      - name: Tests
+        run: flutter test
+
+      - name: APK release
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-sonar-remote-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
