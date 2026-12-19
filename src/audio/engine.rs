@@ -432,8 +432,9 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
             // Captura por proceso solo si el canal no tiene dispositivo virtual (si lo tiene, el
             // audio ya llega por la captura del dispositivo) y la app no suena ya directamente en
             // nuestra salida (capturarla la haría sonar dos veces).
+            // Un proceso anidado ya entra en la captura de su antepasado.
             let direct = target.is_none() && active_output.as_ref().is_some_and(|out| p.devices.contains(out));
-            if target.is_none() && !direct {
+            if target.is_none() && !direct && !p.nested {
                 let src = procs_active.entry(p.pid).or_insert_with(|| {
                     let src = Source::new(p.pid, None, p.name.clone(), ch);
                     let s2 = src.clone();
@@ -458,6 +459,19 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
                 via_device: target.is_some(),
                 direct,
             });
+        }
+        // Un proceso anidado con el mismo nombre que otra app (el `mfpmp` de un navegador) se muestra
+        // dentro de ella, no como una app más.
+        let (nested, mut infos): (Vec<AppInfo>, Vec<AppInfo>) =
+            infos.into_iter().partition(|i| procs.iter().any(|p| p.pid == i.pid && p.nested));
+        for kid in nested {
+            match infos.iter_mut().find(|i| i.name.eq_ignore_ascii_case(&kid.name)) {
+                Some(host) => {
+                    host.peak = host.peak.max(kid.peak);
+                    host.error = host.error.take().or(kid.error);
+                }
+                None => infos.push(kid),
+            }
         }
 
         // Apps que ya no suenan: paramos su captura y olvidamos su estado.
@@ -570,6 +584,7 @@ fn volume_sync(shared: Arc<Shared>) {
             };
             let Some(device) = device else {
                 state[i] = None;
+                set_hw_volume(&shared, i, false);
                 continue;
             };
             if state[i].as_ref().map(|(id, ..)| id != &device).unwrap_or(true) {
@@ -578,6 +593,7 @@ fn volume_sync(shared: Arc<Shared>) {
                     let now = ep.get().ok()?;
                     Some((device.clone(), ep, (f32::NAN, now.1)))
                 });
+                set_hw_volume(&shared, i, state[i].as_ref().is_some_and(|(_, ep, _)| ep.hardware_volume()));
             }
             let Some((_, ep, last)) = state[i].as_mut() else {
                 retry_at = Some(Instant::now() + Duration::from_secs(5));
@@ -616,6 +632,15 @@ fn volume_sync(shared: Arc<Shared>) {
                     *last = ours;
                 }
             }
+        }
+    }
+}
+
+/// Anota si el dispositivo del canal `i` aplica el volumen en el driver (ver `channel_gain`).
+fn set_hw_volume(shared: &Shared, i: usize, hw: bool) {
+    if let Some(flag) = shared.device_hw_volume.get(i) {
+        if flag.swap(hw, Ordering::Relaxed) != hw {
+            shared.version.fetch_add(1, Ordering::Release); // el mezclador recalcula ganancias
         }
     }
 }
@@ -700,6 +725,8 @@ struct Mixer {
     surrounds: Vec<Surround>,
     stereo: Vec<f32>,
     device_ok: [bool; 4],
+    /// Por canal: Windows ya atenúa su captura con el volumen del dispositivo.
+    windows_volume: [bool; 4],
     master_gain: SmoothedGain,
     monitor_gain: SmoothedGain,
     targets: [f32; 4],
@@ -736,6 +763,7 @@ impl Mixer {
                 .collect(),
             stereo: Vec::new(),
             device_ok: [false; 4],
+            windows_volume: [false; 4],
             master_gain: SmoothedGain::new(fs, 0.015),
             monitor_gain: SmoothedGain::new(fs, 0.015),
             targets: [0.0; 4],
@@ -758,8 +786,9 @@ impl Mixer {
     }
 
     fn apply_settings(&mut self, s: &Settings, shared: &Shared) {
-        for (mine, flag) in self.device_ok.iter_mut().zip(&shared.device_ok) {
+        for (i, (mine, flag)) in self.device_ok.iter_mut().zip(&shared.device_ok).enumerate() {
             *mine = flag.load(Ordering::Relaxed);
+            self.windows_volume[i] = *mine && !shared.device_hw_volume[i].load(Ordering::Relaxed);
         }
         for ch in Channel::ALL {
             let cs = s.channel(ch);
@@ -767,7 +796,7 @@ impl Mixer {
             self.smart[ch.index()] = cs.smart_volume;
             self.smart_params[ch.index()] = CompressorParams::smart(cs.smart_loudness, cs.smart_level);
             self.surrounds[ch.index()].configure(&cs.surround);
-            self.targets[ch.index()] = channel_gain(s, ch, self.device_ok[ch.index()]);
+            self.targets[ch.index()] = channel_gain(s, ch, self.windows_volume[ch.index()]);
             self.stream_targets[ch.index()] = s.stream_gain(ch);
         }
         self.master_target = if s.master_muted { 0.0 } else { s.master_volume };
@@ -879,15 +908,16 @@ impl Mixer {
 
 /// Ganancia que aplica el mezclador a un canal en la mezcla personal.
 ///
-/// Con dispositivo virtual el volumen ya lo ha aplicado Windows en el propio dispositivo (ver
-/// `volume_sync`), así que aquí solo quedan el ChatMix y el refuerzo. En modo streamer el
-/// dispositivo está al 100 % y el volumen se aplica aquí.
-fn channel_gain(s: &Settings, ch: Channel, device_present: bool) -> f32 {
+/// `windows_volume`: el canal tiene dispositivo virtual y su captura llega ya atenuada por el
+/// volumen que `volume_sync` le pone en Windows, así que aquí solo quedan el ChatMix y el refuerzo.
+/// No pasa si el dispositivo aplica el volumen en el driver (los cables de VB-Audio): la captura
+/// llega entera y el volumen se aplica aquí, igual que en modo streamer (dispositivo al 100 %).
+fn channel_gain(s: &Settings, ch: Channel, windows_volume: bool) -> f32 {
     let cs = s.channel(ch);
     if cs.muted {
         return 0.0;
     }
-    let volume = if device_present && !s.stream_active() { 1.0 } else { cs.volume };
+    let volume = if windows_volume && !s.stream_active() { 1.0 } else { cs.volume };
     volume * s.chatmix_gain(ch) * db_to_lin(cs.boost_db.clamp(-12.0, 12.0))
 }
 
@@ -1072,6 +1102,18 @@ mod tests {
         assert!((channel_gain(&s, Channel::Media, true) - 1.9953).abs() < 1e-3);
         s.channel_mut(Channel::Media).muted = true;
         assert_eq!(channel_gain(&s, Channel::Media, true), 0.0);
+    }
+
+    /// Los cables de VB-Audio aplican el volumen en el driver: su loopback llega entero, así que el
+    /// mezclador tiene que poner el volumen del canal (antes los faders no hacían nada).
+    #[test]
+    fn hardware_volume_devices_get_volume_in_the_mixer() {
+        let mut s = Settings::default();
+        s.channel_mut(Channel::Media).volume = 0.25;
+        // windows_volume = dispositivo presente y sin volumen por hardware.
+        assert_eq!(channel_gain(&s, Channel::Media, false), 0.25);
+        s.channel_mut(Channel::Media).boost_db = 6.0;
+        assert!((channel_gain(&s, Channel::Media, false) - 0.25 * 1.9953).abs() < 1e-3);
     }
 
     #[test]

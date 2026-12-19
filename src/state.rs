@@ -140,6 +140,9 @@ pub struct Shared {
     pub paused: AtomicBool,
     /// Por canal: su dispositivo virtual está configurado y presente ahora mismo en Windows.
     pub device_ok: [AtomicBool; 4],
+    /// Por canal: su dispositivo virtual aplica el volumen «por hardware» (en el driver). Entonces
+    /// la captura en loopback llega sin atenuar y el volumen del canal lo pone el mezclador.
+    pub device_hw_volume: [AtomicBool; 4],
     /// ID del dispositivo real por el que está sonando la mezcla (None si no hay salida).
     pub active_output: RwLock<Option<String>>,
     /// ID del micrófono físico en uso.
@@ -192,6 +195,7 @@ impl Shared {
             cleanup_done: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             device_ok: Default::default(),
+            device_hw_volume: Default::default(),
             active_output: RwLock::new(None),
             active_mic: RwLock::new(None),
             monitor: Fifo::new(1, crate::config::SAMPLE_RATE as usize * 20 / 1000),

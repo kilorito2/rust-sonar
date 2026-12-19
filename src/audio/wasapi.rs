@@ -240,6 +240,14 @@ impl EndpointVolume {
         unsafe { Ok((self.0.GetMasterVolumeLevelScalar()?, self.0.GetMute()?.as_bool())) }
     }
 
+    /// El volumen lo aplica el driver («por hardware»: ENDPOINT_HARDWARE_SUPPORT_VOLUME). Así lo
+    /// declaran los cables de VB-Audio, y entonces la captura en loopback NO llega atenuada por él
+    /// (medido con `probe_volume_affects_loopback_hf`: 100 % y 30 % dan el mismo nivel).
+    pub fn hardware_volume(&self) -> bool {
+        const ENDPOINT_HARDWARE_SUPPORT_VOLUME: u32 = 0x1;
+        unsafe { self.0.QueryHardwareSupport().is_ok_and(|m| m & ENDPOINT_HARDWARE_SUPPORT_VOLUME != 0) }
+    }
+
     pub fn set(&self, volume: f32, muted: bool) -> Result<()> {
         unsafe {
             self.0.SetMasterVolumeLevelScalar(volume.clamp(0.0, 1.0), std::ptr::null())?;
@@ -309,6 +317,8 @@ pub struct SessionProcess {
     pub peak: f32,
     /// IDs de los dispositivos de salida en los que está sonando ahora (sesión activa).
     pub devices: Vec<String>,
+    /// Un antepasado también tiene sesión: su captura por proceso ya incluye a este.
+    pub nested: bool,
 }
 
 fn process_name(pid: u32) -> Option<String> {
@@ -363,36 +373,60 @@ pub fn list_session_processes() -> Result<Vec<SessionProcess>> {
                     continue;
                 }
                 let name = process_name(pid).unwrap_or_else(|| format!("pid {pid}"));
-                out.push(SessionProcess { pid, name, peak, devices: if active { vec![dev_id.clone()] } else { Vec::new() } });
+                out.push(SessionProcess { pid, name, peak, devices: if active { vec![dev_id.clone()] } else { Vec::new() }, nested: false });
             }
         }
     }
-    // La captura incluye el árbol de procesos: si el padre (o un antepasado) de una sesión también
-    // tiene sesión, capturar ambos duplicaría el audio. Nos quedamos solo con el antepasado.
     let pids: HashSet<u32> = out.iter().map(|p| p.pid).collect();
+    let needs_tree = pids.len() > 1 || out.iter().any(|p| is_helper_host(&p.name));
     // Recorrer todos los procesos del sistema cuesta: solo se repite si cambian las apps con sesión.
     static PARENTS: std::sync::Mutex<Option<(HashSet<u32>, HashMap<u32, u32>)>> = std::sync::Mutex::new(None);
     let mut cache = PARENTS.lock().unwrap();
     if cache.as_ref().is_none_or(|(known, _)| known != &pids) {
-        *cache = Some((pids.clone(), if pids.len() > 1 { parent_map() } else { HashMap::new() }));
+        *cache = Some((pids.clone(), if needs_tree { parent_map() } else { HashMap::new() }));
     }
-    let parents = &cache.as_ref().unwrap().1;
-    out.retain(|p| {
-        let mut cur = p.pid;
+    annotate_process_tree(&mut out, &cache.as_ref().unwrap().1, process_name);
+    Ok(out)
+}
+
+/// Procesos de Windows que reproducen audio en nombre de otra app. `mfpmp` es el «Protected Media
+/// Path»: con vídeo protegido por DRM (PlayReady: Crunchyroll, Netflix… en Edge y WebView2) el audio
+/// lo saca él, no el navegador.
+const HELPER_HOSTS: [&str; 1] = ["mfpmp"];
+
+fn is_helper_host(name: &str) -> bool {
+    HELPER_HOSTS.iter().any(|h| name.eq_ignore_ascii_case(h))
+}
+
+/// Completa lo que el árbol de procesos dice de cada sesión:
+/// - Un proceso auxiliar (`mfpmp`) toma el nombre de la app que lo lanzó, para que vaya a su canal.
+/// - `nested`: la captura por proceso incluye el árbol, así que si un antepasado también tiene sesión
+///   capturar ambos duplicaría el audio. El hijo se sigue enrutando, pero no se captura aparte.
+fn annotate_process_tree(out: &mut [SessionProcess], parents: &HashMap<u32, u32>, name_of: impl Fn(u32) -> Option<String>) {
+    let ancestors = |pid: u32| {
+        let mut chain = Vec::new();
+        let mut cur = pid;
         for _ in 0..16 {
             match parents.get(&cur) {
-                Some(&ppid) if ppid != 0 && ppid != cur => {
-                    if pids.contains(&ppid) {
-                        return false;
-                    }
+                Some(&ppid) if ppid != 0 && ppid != cur && !chain.contains(&ppid) => {
+                    chain.push(ppid);
                     cur = ppid;
                 }
                 _ => break,
             }
         }
-        true
-    });
-    Ok(out)
+        chain
+    };
+    let pids: HashSet<u32> = out.iter().map(|p| p.pid).collect();
+    for p in out.iter_mut() {
+        let chain = ancestors(p.pid);
+        p.nested = chain.iter().any(|a| pids.contains(a));
+        if is_helper_host(&p.name) {
+            if let Some(owner) = chain.iter().filter_map(|&a| name_of(a)).find(|n| !is_helper_host(n)) {
+                p.name = owner;
+            }
+        }
+    }
 }
 
 /// pid -> pid del padre, para todos los procesos del sistema.
@@ -653,6 +687,41 @@ impl Drop for RenderStream {
 mod tests {
     use super::*;
 
+    fn session(pid: u32, name: &str) -> SessionProcess {
+        SessionProcess { pid, name: name.into(), peak: 0.0, devices: Vec::new(), nested: false }
+    }
+
+    /// Crunchyroll en Michi (WebView2): el audio con DRM sale de `mfpmp`, nieto del navegador.
+    #[test]
+    fn drm_helper_takes_owner_name_and_is_nested() {
+        // michi 1 → msedgewebview2 2 (navegador) → msedgewebview2 3 (broker) → mfpmp 4
+        let parents = HashMap::from([(2, 1), (3, 2), (4, 3), (1, 0)]);
+        let names = HashMap::from([(1, "michi"), (2, "msedgewebview2"), (3, "msedgewebview2"), (4, "mfpmp")]);
+        let name_of = |pid: u32| names.get(&pid).map(|n| n.to_string());
+
+        let mut out = vec![session(2, "msedgewebview2"), session(4, "mfpmp")];
+        annotate_process_tree(&mut out, &parents, name_of);
+        assert!(!out[0].nested);
+        assert_eq!(out[1].name, "msedgewebview2");
+        assert!(out[1].nested, "se enruta, pero lo captura el navegador");
+
+        // Sin sesión del navegador: no está anidado, pero sigue yendo al canal del navegador.
+        let mut out = vec![session(4, "mfpmp")];
+        annotate_process_tree(&mut out, &parents, name_of);
+        assert_eq!(out[0].name, "msedgewebview2");
+        assert!(!out[0].nested);
+    }
+
+    /// Un juego lanzado desde Steam conserva su nombre (tiene su propio canal).
+    #[test]
+    fn nested_app_keeps_its_own_name() {
+        let parents = HashMap::from([(20, 10)]);
+        let mut out = vec![session(10, "steam"), session(20, "game")];
+        annotate_process_tree(&mut out, &parents, |_| Some("steam".into()));
+        assert_eq!(out[1].name, "game");
+        assert!(out[1].nested);
+    }
+
     /// Abre una captura loopback del dispositivo de salida predeterminado y lee 300 ms.
     /// Comprueba que Windows acepta el formato interno (48 kHz float) con conversión automática.
     #[test]
@@ -791,6 +860,179 @@ mod tests {
             println!("VOLUMEN {:?} {}", v.ok(), d.name);
         }
     }
+    /// Lista las sesiones de audio de cada salida (activas o no) con su pico.
+    #[test]
+    #[ignore]
+    fn probe_sessions() {
+        let _com = ComGuard::init();
+        let names: HashMap<String, String> = list_devices(eRender).unwrap().into_iter().map(|d| (d.id, d.name)).collect();
+        for p in list_session_processes().unwrap() {
+            let devs: Vec<_> = p.devices.iter().map(|d| names.get(d).cloned().unwrap_or(d.clone())).collect();
+            println!("{:>6} {:<22} peak {:.3} nested {} -> {:?}", p.pid, p.name, p.peak, p.nested, devs);
+        }
+        unsafe {
+            let coll = enumerator().unwrap().EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).unwrap();
+            for i in 0..coll.GetCount().unwrap() {
+                let dev = coll.Item(i).unwrap();
+                let id = device_id(&dev).unwrap_or_default();
+                let ev = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).unwrap();
+                println!(
+                    "DEV {:<50} hw {:#x} vol {:.2} mute {:?}",
+                    names.get(&id).cloned().unwrap_or(id),
+                    ev.QueryHardwareSupport().unwrap_or(0xffff),
+                    ev.GetMasterVolumeLevelScalar().unwrap(),
+                    ev.GetMute().unwrap().as_bool()
+                );
+                let Ok(mgr) = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+                let sessions = mgr.GetSessionEnumerator().unwrap();
+                for j in 0..sessions.GetCount().unwrap() {
+                    let ctl = sessions.GetSession(j).unwrap();
+                    let pid = ctl.cast::<IAudioSessionControl2>().unwrap().GetProcessId().unwrap_or(0);
+                    let vol = ctl.cast::<windows::Win32::Media::Audio::ISimpleAudioVolume>().unwrap();
+                    let pk = ctl.cast::<IAudioMeterInformation>().and_then(|m| m.GetPeakValue()).unwrap_or(-1.0);
+                    let name = ctl.cast::<IAudioSessionControl2>().unwrap().GetSessionIdentifier().map(|s| s.to_string().unwrap_or_default()).unwrap_or_default();
+                    println!(
+                        "    pid {:>6} state {:?} vol {:.2} mute {:?} peak {pk:.3} {}",
+                        pid,
+                        ctl.GetState().unwrap().0,
+                        vol.GetMasterVolume().unwrap(),
+                        vol.GetMute().unwrap().as_bool(),
+                        name.chars().rev().take(90).collect::<String>().chars().rev().collect::<String>()
+                    );
+                }
+            }
+        }
+    }
+
+    /// Pico de cada sesión activa frente al pico del loopback de cada salida, cada 100 ms durante 6 s.
+    #[test]
+    #[ignore]
+    fn probe_session_vs_loopback() {
+        let _com = ComGuard::init();
+        let outs: Vec<_> = list_devices(eRender).unwrap().into_iter().filter(|d| d.name.contains("Sonar") || d.name.contains("Altavoces")).collect();
+        let mut caps: Vec<_> = outs.iter().map(|d| (d.name.clone(), CaptureStream::loopback(&get_device(Some(&d.id), eRender).unwrap().0).unwrap())).collect();
+        let mut scratch = Vec::new();
+        for _ in 0..60 {
+            let sess: Vec<String> = list_session_processes()
+                .unwrap()
+                .into_iter()
+                .filter(|p| !p.devices.is_empty() && p.name != "rust_sonar")
+                .map(|p| format!("{}={:.3}", p.name, p.peak))
+                .collect();
+            let lb: Vec<String> = caps
+                .iter_mut()
+                .map(|(n, c)| {
+                    let mut pk = 0f32;
+                    c.read(0, &mut scratch, |s| pk = pk.max(crate::dsp::peak(s))).unwrap();
+                    format!("{}={pk:.3}", n.split(" (").next().unwrap().replace("Rust Sonar - ", ""))
+                })
+                .collect();
+            println!("{} | {}", sess.join(" "), lb.join(" "));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// ¿Dónde reaparece lo que se reproduce en cada salida virtual? Toca un tono de 17 kHz (casi
+    /// inaudible) en cada una y mide esa frecuencia (Goertzel) en el loopback de todas.
+    #[test]
+    #[ignore]
+    fn probe_cross_loopback() {
+        let _com = ComGuard::init();
+        let outs: Vec<_> = list_devices(eRender).unwrap().into_iter().filter(|d| d.name.contains("Sonar") || d.name.contains("VSG")).collect();
+        let goertzel = |x: &[f32], ch: usize| {
+            let w = 2.0 * std::f32::consts::PI * 17000.0 / 48000.0;
+            let (mut s1, mut s2) = (0f32, 0f32);
+            let n = x.len() / ch;
+            for f in x.chunks_exact(ch) {
+                let s = f[0] + 2.0 * w.cos() * s1 - s2;
+                s2 = s1;
+                s1 = s;
+            }
+            ((s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() * 2.0 / n.max(1) as f32).max(1e-7)
+        };
+        for src in &outs {
+            let mut caps: Vec<_> = outs
+                .iter()
+                .map(|d| (d.name.clone(), CaptureStream::loopback(&get_device(Some(&d.id), eRender).unwrap().0).unwrap(), Vec::<f32>::new()))
+                .collect();
+            let (sdev, _, _) = get_device(Some(&src.id), eRender).unwrap();
+            let mut out = RenderStream::open(&sdev, 2).unwrap();
+            let mut phase = 0f32;
+            let mut scratch = Vec::new();
+            for _ in 0..40 {
+                out.write(50, |o| {
+                    for f in o.chunks_exact_mut(2) {
+                        let v = phase.sin() * 0.05;
+                        phase += 2.0 * std::f32::consts::PI * 17000.0 / 48000.0;
+                        f[0] = v;
+                        f[1] = v;
+                    }
+                })
+                .unwrap();
+                for (_, c, acc) in caps.iter_mut() {
+                    let ch = c.channels() as usize;
+                    c.read(0, &mut scratch, |s| acc.extend(s.chunks_exact(ch).flat_map(|f| [f[0]]))).unwrap();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            println!("TONO en {}:", src.name);
+            for (name, _, acc) in &caps {
+                println!("    {:<50} 17 kHz {:.1} dB", name, crate::dsp::lin_to_db(goertzel(acc, 1)));
+            }
+        }
+    }
+
+    /// Como `probe_volume_affects_loopback`, pero con un tono de 17 kHz medido con Goertzel, para que
+    /// no lo enturbie lo que ya esté sonando en el cable.
+    #[test]
+    #[ignore]
+    fn probe_volume_affects_loopback_hf() {
+        let _com = ComGuard::init();
+        let w = 2.0 * std::f32::consts::PI * 17000.0 / 48000.0;
+        let goertzel = |x: &[f32]| {
+            let (mut s1, mut s2) = (0f32, 0f32);
+            for &v in x {
+                let s = v + 2.0 * w.cos() * s1 - s2;
+                s2 = s1;
+                s1 = s;
+            }
+            ((s1 * s1 + s2 * s2 - 2.0 * w.cos() * s1 * s2).sqrt() * 2.0 / x.len().max(1) as f32).max(1e-7)
+        };
+        for d in list_devices(eRender).unwrap().iter().filter(|d| d.name.contains("Sonar - ") && !d.name.contains("micro")) {
+            let (dev, _, _) = get_device(Some(&d.id), eRender).unwrap();
+            let ep = EndpointVolume::open(&d.id).unwrap();
+            let before = ep.get().unwrap();
+            let mut levels = Vec::new();
+            for vol in [1.0f32, 0.3] {
+                ep.set(vol, false).unwrap();
+                let mut cap = CaptureStream::loopback(&dev).unwrap();
+                let ch = cap.channels() as usize;
+                let mut out = RenderStream::open(&dev, 2).unwrap();
+                let (mut scratch, mut acc, mut phase) = (Vec::new(), Vec::<f32>::new(), 0f32);
+                for i in 0..40 {
+                    out.write(50, |o| {
+                        for f in o.chunks_exact_mut(2) {
+                            let v = phase.sin() * 0.05;
+                            phase += w;
+                            f[0] = v;
+                            f[1] = v;
+                        }
+                    })
+                    .unwrap();
+                    cap.read(5, &mut scratch, |s| {
+                        if i > 10 {
+                            acc.extend(s.chunks_exact(ch).map(|f| f[0]));
+                        }
+                    })
+                    .unwrap();
+                }
+                levels.push(crate::dsp::lin_to_db(goertzel(&acc)));
+            }
+            ep.set(before.0, before.1).unwrap();
+            println!("VOL {:<48} 100%: {:6.1} dB   30%: {:6.1} dB", d.name, levels[0], levels[1]);
+        }
+    }
+
     /// ¿Afecta el volumen del dispositivo en Windows a lo que se captura por loopback?
     /// Mide un tono de amplitud 0,01 con el volumen al 100 % y al 50 % en cada salida virtual.
     #[test]
