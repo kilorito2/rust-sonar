@@ -1,5 +1,6 @@
-"""Genera assets/rust_sonar.ico con el mismo dibujo que `app_icon()` de main.rs
-(anillo turquesa con tres barras), en los tamaños que usa Windows.
+"""Genera assets/rust_sonar.ico con el mismo dibujo que `icon_pixel()` de main.rs
+(cuadrado redondeado negro con el logotipo blanco: anillo con tres barras de onda), en los
+tamaños que usa Windows.
 
 Uso: python installer/make_icon.py
 """
@@ -8,32 +9,47 @@ from pathlib import Path
 
 from PIL import Image
 
-TEAL = (0x2D, 0xD4, 0xBF)
-BARS = [(-11.0, 10.0), (0.0, 18.0), (11.0, 13.0)]  # (x, media altura) en la rejilla de 64 px
+# Medidas en la rejilla de 64 px (las mismas que LOGO_* en src/ui/widgets.rs).
+LOGO_RING = 28.0
+LOGO_HW = 3.0
+LOGO_BARS = ((-11.0, 7.0), (0.0, 14.0), (11.0, 10.0))
+HALF, RADIUS, SCALE = 31.0, 14.0, 0.72
 
 
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
 
 
+def logo_coverage(dx, dy, aa):
+    cov = lambda dist: clamp(0.5 - dist / aa, 0.0, 1.0)
+    a = cov(abs(math.hypot(dx, dy) - LOGO_RING) - LOGO_HW)
+    for x, h in LOGO_BARS:
+        ey = max(abs(dy) - h, 0.0)
+        a = max(a, cov(math.hypot(dx - x, ey) - LOGO_HW))
+    return a
+
+
+def icon_pixel(dx, dy, aa):
+    qx, qy = abs(dx) - (HALF - RADIUS), abs(dy) - (HALF - RADIUS)
+    outside = math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - RADIUS
+    shape = clamp(0.5 - outside / aa, 0.0, 1.0)
+    border = clamp(0.5 - abs(outside + 1.25) / aa + 0.75, 0.0, 1.0)
+    t = (dy + HALF) / (2 * HALF)
+    bg = 0x22 * (1 - t) + 0x0C * t
+    base = bg + (0x3A - bg) * border
+    mark = logo_coverage(dx / SCALE, dy / SCALE, aa / SCALE)
+    v = round(base + (0xEE - base) * mark)
+    return (v, v, v, round(shape * 255))
+
+
 def draw(n: int) -> Image.Image:
     img = Image.new("RGBA", (n, n))
     px = img.load()
-    k = n / 64.0  # las medidas originales están pensadas para 64 px
+    k = n / 64.0
     c = (n - 1) / 2.0
-    aa = max(1.0, k)  # ancho del antialiasing en píxeles reales
     for y in range(n):
         for x in range(n):
-            dx, dy = (x - c) / k, (y - c) / k
-            d = math.hypot(dx, dy)
-            ring = max(0.0, 1.0 - clamp((abs(d - 28.5) - 2.5) * k / aa, 0.0, 1.0))
-            disc = clamp((31.5 - d) * k / aa, 0.0, 1.0) * 0.18
-            bar = 0.0
-            for bx, h in BARS:
-                cov = (1.0 - clamp((abs(dx - bx) - 2.5) * k / aa, 0.0, 1.0)) * (1.0 - clamp((abs(dy) - h) * k / aa, 0.0, 1.0))
-                bar = max(bar, cov)
-            a = max(ring, bar, disc)
-            px[x, y] = (*TEAL, int(a * 255))
+            px[x, y] = icon_pixel((x - c) / k, (y - c) / k, 1.0 / k)
     return img
 
 

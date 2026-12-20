@@ -322,7 +322,7 @@ fn graph(ui: &mut Ui, eq: &mut EqSettings, color: Color32, selected: &mut Option
     p.rect_filled(outer, CornerRadius::same(10), BG);
 
     let font = theme::medium(10.0);
-    let grid = Stroke::new(1.0, Color32::from_rgb(0x1a, 0x1f, 0x27));
+    let grid = Stroke::new(1.0, Color32::from_rgb(0x1c, 0x1c, 0x1c));
     for f in [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0] {
         let x = ax.x(f);
         p.line_segment([pos2(x, outer.top()), pos2(x, outer.bottom())], grid);
@@ -357,6 +357,10 @@ fn graph(ui: &mut Ui, eq: &mut EqSettings, color: Color32, selected: &mut Option
     // Curva total.
     let pts: Vec<Pos2> = xs.iter().map(|&x| pos2(x, ax.y(total_db(&coeffs, eq.preamp_db, eq.enabled, ax.f(x))))).collect();
     p.add(fill_to_zero(&pts, zero, curve_color.gamma_multiply(0.16)));
+    // Resplandor bajo la curva, como las líneas de una gráfica iluminada.
+    for (w, a) in [(10.0, 0.05), (6.0, 0.09), (3.5, 0.16)] {
+        p.add(egui::Shape::line(pts.clone(), Stroke::new(w, curve_color.gamma_multiply(a))));
+    }
     p.add(egui::Shape::line(pts, Stroke::new(2.0, curve_color)));
 
     // Puntos de las bandas.

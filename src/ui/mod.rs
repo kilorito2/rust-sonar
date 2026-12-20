@@ -18,7 +18,7 @@ mod mixer;
 mod settings;
 pub(crate) mod theme;
 pub mod uninstall_window;
-mod widgets;
+pub(crate) mod widgets;
 
 use crate::config::{Channel, EqTarget};
 use crate::dsp::lin_to_db;
@@ -83,7 +83,7 @@ pub(crate) fn remote_capture() -> bool {
     std::env::var("RUST_SONAR_TAB").as_deref() == Ok("remoto")
 }
 
-const SIDEBAR_W: f32 = 210.0;
+const SIDEBAR_W: f32 = 236.0;
 const TOPBAR_H: f32 = 64.0;
 /// Margen de arriba y abajo de la zona de contenido.
 const CONTENT_PAD_Y: f32 = 22.0;
@@ -366,13 +366,10 @@ impl SonarApp {
             } else {
                 widgets::logo(ui, 32.0);
                 // Bloque de alto fijo para que quede centrado con el logo.
-                ui.allocate_ui_with_layout(vec2(120.0, 34.0), Layout::top_down(Align::Min), |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.label(RichText::new("Rust Sonar").font(semibold(15.5)).color(TEXT));
-                    ui.label(RichText::new(tr!("Mezclador de audio", "Audio mixer")).size(11.0).color(TEXT_3));
-                });
+                ui.add_space(2.0);
+                ui.label(RichText::new("Rust Sonar").font(semibold(17.0)).color(TEXT)).on_hover_text(tr!("Mezclador de audio", "Audio mixer"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_button(ui, icons::CARET_DOUBLE_LEFT, tr!("Plegar el menú", "Collapse the menu"), false, ACCENT).clicked() {
+                    if widgets::icon_button(ui, icons::SIDEBAR, tr!("Plegar el menú", "Collapse the menu"), false, ACCENT).clicked() {
                         s.sidebar_collapsed = true;
                     }
                 });
@@ -382,13 +379,19 @@ impl SonarApp {
         ui.painter().hline(full.x_range(), panel_top + TOPBAR_H - 0.5, Stroke::new(1.0, BORDER));
         ui.add_space(20.0);
         if collapsed {
-            if widgets::icon_button(ui, icons::CARET_DOUBLE_RIGHT, tr!("Desplegar el menú", "Expand the menu"), false, ACCENT).clicked() {
-                s.sidebar_collapsed = false;
-            }
+            ui.vertical_centered(|ui| {
+                if widgets::icon_button(ui, icons::SIDEBAR, tr!("Desplegar el menú", "Expand the menu"), false, ACCENT).clicked() {
+                    s.sidebar_collapsed = false;
+                }
+            });
             ui.add_space(8.0);
         } else {
-            widgets::caption(ui, tr!("Menú", "Menu"));
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                widgets::caption(ui, tr!("Navegación", "Navigation"));
+            });
+            ui.add_space(2.0);
         }
         ui.spacing_mut().item_spacing.y = 6.0;
 
@@ -399,6 +402,8 @@ impl SonarApp {
                 self.view = view;
             }
         }
+
+        self.sidebar_channels(ui, s, collapsed);
 
         // Modo streamer, como en el menú de Sonar.
         ui.add_space(14.0);
@@ -461,8 +466,8 @@ impl SonarApp {
             egui::Frame::new()
                 .fill(SURFACE)
                 .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(10))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
@@ -472,9 +477,58 @@ impl SonarApp {
                         });
                         let detail = status.output.trim_start_matches("Sonando en: ").trim_start_matches("Playing on: ").to_string();
                         widgets::truncated(ui, RichText::new(&detail).size(11.0).color(TEXT_3)).on_hover_text(&status.output);
-                        ui.label(RichText::new(trf!("{}  API en el puerto {port}", "{}  API on port {port}", icons::BROADCAST)).size(11.0).color(TEXT_3));
+                        ui.label(RichText::new(trf!("API · puerto {port}", "API · port {port}")).font(mono(11.0)).color(TEXT_3));
                     });
                 });
+        }
+    }
+
+    /// Sección «Canales» del menú: punto de color, nombre y volumen de cada canal (como una lista de
+    /// categorías con su cifra a la derecha). Clic = abrir su pestaña. Plegado, solo los puntos.
+    fn sidebar_channels(&mut self, ui: &mut Ui, s: &crate::config::Settings, collapsed: bool) {
+        ui.add_space(14.0);
+        let full = ui.max_rect().expand2(vec2(SIDE_PAD_X, 0.0));
+        ui.painter().hline(full.x_range(), ui.cursor().top(), Stroke::new(1.0, BORDER));
+        ui.add_space(18.0);
+        if !collapsed {
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                widgets::caption(ui, tr!("Canales", "Channels"));
+            });
+            ui.add_space(2.0);
+        }
+        let rows = Channel::ALL
+            .iter()
+            .map(|&ch| (Tab::Channel(ch), channel_color(ch), s.channel(ch).volume, s.channel(ch).muted))
+            .chain(std::iter::once((Tab::Mic, MIC, s.mic.volume, s.mic.muted || !s.mic.enabled)));
+        for (tab, color, volume, muted) in rows {
+            let selected = self.view == View::Mixer && self.tab == tab;
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+            let hovered = resp.hovered();
+            let p = ui.painter();
+            if selected || hovered {
+                p.rect_filled(rect, CornerRadius::same(9), SURFACE);
+            }
+            let value = if muted { tr!("mudo", "off").to_string() } else { format!("{:.0}%", volume * 100.0) };
+            if collapsed {
+                p.circle_filled(rect.center(), 5.0, color.gamma_multiply(0.25));
+                p.circle_filled(rect.center(), 3.5, if muted { color.gamma_multiply(0.4) } else { color });
+            } else {
+                let dot = pos2(rect.left() + 18.0, rect.center().y);
+                p.circle_filled(dot, 6.5, color.gamma_multiply(0.18));
+                p.circle_filled(dot, 4.0, if muted { color.gamma_multiply(0.4) } else { color });
+                let text_color = if selected || hovered { TEXT } else { TEXT_2 };
+                p.text(pos2(rect.left() + 38.0, rect.center().y), egui::Align2::LEFT_CENTER, tab.label(), medium(13.5), text_color);
+                p.text(pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &value, mono(12.0), if muted { TEXT_3 } else { TEXT_2 });
+            }
+            if hovered {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let resp = if collapsed { resp.on_hover_text(format!("{} · {value}", tab.label())) } else { resp };
+            if resp.clicked() {
+                self.view = View::Mixer;
+                self.tab = tab;
+            }
         }
     }
 
@@ -488,7 +542,7 @@ impl SonarApp {
         drag_area(ui, rect, "topbar_drag");
 
         let outputs = self.shared.devices.read().outputs.clone();
-        let left_w = if self.view == View::Mixer { tabs_width(ui) } else { 320.0 };
+        let left_w = if self.view == View::Mixer { tabs_width(ui) } else { 400.0 };
         let free = ui.available_width() - left_w - WINDOW_BUTTONS_W;
         let combo_w = if free >= 470.0 { 230.0 } else { (free - 30.0).clamp(150.0, 230.0) };
         let show_master = free >= combo_w + 330.0;
@@ -679,13 +733,11 @@ fn tab_button(ui: &mut Ui, tab: Tab, selected: bool) -> egui::Response {
     let color = tab_color(tab);
     let hovered = resp.hovered();
     let p = ui.painter();
-    let pill = rect.shrink2(vec2(2.0, 14.0));
+    let pill = rect.shrink2(vec2(2.0, 13.0));
     if selected {
-        p.rect_filled(pill, CornerRadius::same(8), color.gamma_multiply(0.12));
-        let line = egui::Rect::from_min_max(pos2(rect.left() + 10.0, rect.bottom() - 3.0), pos2(rect.right() - 10.0, rect.bottom()));
-        p.rect_filled(line, CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, color);
+        widgets::selected_surface(ui, pill, 10);
     } else if hovered {
-        p.rect_filled(pill, CornerRadius::same(8), SURFACE_2);
+        p.rect_filled(pill, CornerRadius::same(10), SURFACE_2);
     }
     let icon_color = if selected || hovered { color } else { color.gamma_multiply(0.75) };
     p.text(pos2(rect.left() + TAB_PAD + 9.0, rect.center().y), egui::Align2::CENTER_CENTER, tab_icon(tab), theme::icon(17.0), icon_color);
@@ -701,20 +753,15 @@ fn tab_button(ui: &mut Ui, tab: Tab, selected: bool) -> egui::Response {
 /// Elemento del menú lateral con indicador de selección. Plegado, solo el icono centrado.
 fn nav_item(ui: &mut Ui, icon: &str, label: &str, selected: bool, collapsed: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
-    let p = ui.painter();
     let hovered = resp.hovered();
     if selected {
-        p.rect_filled(rect, CornerRadius::same(9), SURFACE_2);
-        p.rect_filled(
-            egui::Rect::from_min_size(pos2(rect.left(), rect.top() + 10.0), vec2(3.0, rect.height() - 20.0)),
-            CornerRadius::same(2),
-            ACCENT,
-        );
+        widgets::selected_surface(ui, rect, 11);
     } else if hovered {
-        p.rect_filled(rect, CornerRadius::same(9), SURFACE);
+        ui.painter().rect_filled(rect, CornerRadius::same(11), SURFACE);
     }
+    let p = ui.painter();
     let color: Color32 = if selected { TEXT } else if hovered { TEXT } else { TEXT_2 };
-    let icon_color = if selected { ACCENT } else { color };
+    let icon_color = color;
     if collapsed {
         p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, theme::icon(19.0), icon_color);
     } else {
