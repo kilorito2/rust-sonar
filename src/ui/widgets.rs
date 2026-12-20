@@ -35,15 +35,28 @@ pub fn card_with_margin<R>(
     let resp = egui::Frame::new()
         .fill(SURFACE)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(margin))
         .show(ui, |ui| ui.vertical(add).inner);
-    if let Some(c) = accent {
-        let r = resp.response.rect;
-        let line = Rect::from_min_size(pos2(r.left() + 18.0, r.top()), vec2(r.width() - 36.0, 2.0));
-        ui.painter().rect_filled(line, 1.0, c);
-    }
+    // Brillo fino en el borde de arriba, como una tarjeta iluminada desde encima. El color del canal
+    // ya va en la cabecera de cada tarjeta: el marco queda neutro.
+    top_highlight(ui, resp.response.rect, 16.0);
     resp
+}
+
+/// Línea clara en el borde superior de `rect` (tarjetas, elemento elegido del menú…).
+pub fn top_highlight(ui: &Ui, rect: Rect, radius: f32) {
+    let y = rect.top() + 0.5;
+    ui.painter().line_segment([pos2(rect.left() + radius, y), pos2(rect.right() - radius, y)], Stroke::new(1.0, HIGHLIGHT));
+}
+
+/// Superficie de un elemento elegido (menú, pestañas): gris con borde y brillo arriba.
+pub fn selected_surface(ui: &Ui, rect: Rect, radius: u8) {
+    let p = ui.painter();
+    p.rect_filled(rect.translate(vec2(0.0, 1.0)), CornerRadius::same(radius), Color32::from_black_alpha(120));
+    p.rect_filled(rect, CornerRadius::same(radius), SURFACE_3);
+    p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
+    top_highlight(ui, rect, radius as f32);
 }
 
 /// Título de sección con icono y subtítulo opcional.
@@ -58,9 +71,9 @@ pub fn section_header(ui: &mut Ui, icon: &str, title: &str, subtitle: Option<&st
     ui.add_space(6.0);
 }
 
-/// Etiqueta pequeña en mayúsculas para separar grupos dentro de una tarjeta.
+/// Etiqueta pequeña en monoespaciada para separar grupos (menú, tarjetas).
 pub fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).font(medium(10.5)).color(TEXT_3));
+    ui.label(RichText::new(text).font(mono(11.5)).color(TEXT_3));
 }
 
 /// Icono dentro de un cuadrado redondeado teñido del color del canal.
@@ -227,12 +240,19 @@ pub fn fader(ui: &mut Ui, value: &mut f32, color: Color32, height: f32, dimmed: 
     p.rect_filled(track, CornerRadius::same(3), SURFACE_3);
     let y = track.bottom() - track.height() * *value;
     let fill_color = if dimmed { TEXT_3 } else { color };
-    p.rect_filled(Rect::from_min_max(pos2(track.left(), y), track.right_bottom()), CornerRadius::same(3), fill_color);
+    let fill = Rect::from_min_max(pos2(track.left(), y), track.right_bottom());
+    if !dimmed && *value > 0.0 {
+        // Brillo alrededor del relleno, como las líneas de una gráfica con resplandor.
+        for (grow, alpha) in [(7.0, 0.05), (4.0, 0.09), (2.0, 0.16)] {
+            p.rect_filled(fill.expand(grow), CornerRadius::same((3.0 + grow) as u8), fill_color.gamma_multiply(alpha));
+        }
+    }
+    p.rect_filled(fill, CornerRadius::same(3), fill_color);
 
     // Tirador: rectángulo claro con sombra y una línea del color del canal.
     let thumb = Rect::from_center_size(pos2(track.center().x, y), vec2(30.0, 14.0));
     p.rect_filled(thumb.translate(vec2(0.0, 2.0)), CornerRadius::same(4), Color32::from_black_alpha(90));
-    let thumb_fill = if resp.hovered() || resp.dragged() { Color32::WHITE } else { rgb_e9() };
+    let thumb_fill = if resp.hovered() || resp.dragged() { Color32::WHITE } else { thumb_color() };
     p.rect_filled(thumb, CornerRadius::same(4), thumb_fill);
     p.line_segment(
         [pos2(thumb.left() + 7.0, thumb.center().y), pos2(thumb.right() - 7.0, thumb.center().y)],
@@ -241,8 +261,8 @@ pub fn fader(ui: &mut Ui, value: &mut f32, color: Color32, height: f32, dimmed: 
     resp
 }
 
-fn rgb_e9() -> Color32 {
-    Color32::from_rgb(0xdd, 0xe2, 0xea)
+fn thumb_color() -> Color32 {
+    Color32::from_rgb(0xe2, 0xe2, 0xe2)
 }
 
 fn led_color(frac: f32) -> Color32 {
@@ -387,19 +407,43 @@ pub fn notice(ui: &mut Ui, icon: &str, color: Color32, text: &str) {
         });
 }
 
-/// Marco del logotipo: anillo con tres barras (forma de onda). Dibujado, sin imágenes.
+/// Logotipo: anillo con tres barras de onda, en blanco. Dibujado, sin imágenes; es el mismo dibujo
+/// que el icono de la app (`logo_coverage`).
 pub fn logo(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter();
+    let k = size / 64.0;
     let c = rect.center();
-    p.circle_filled(c, size / 2.0, ACCENT.gamma_multiply(0.14));
-    p.circle_stroke(c, size / 2.0 - 1.5, Stroke::new(2.0, ACCENT));
-    let bars = [0.35, 0.65, 0.45];
-    for (i, h) in bars.iter().enumerate() {
-        let x = c.x + (i as f32 - 1.0) * size * 0.17;
-        let half = size * h / 2.0;
-        p.line_segment([pos2(x, c.y - half), pos2(x, c.y + half)], Stroke::new(2.5, ACCENT));
+    p.circle_stroke(c, LOGO_RING * k, Stroke::new(2.0 * LOGO_HW * k, TEXT));
+    for (x, h) in LOGO_BARS {
+        let x = c.x + x * k;
+        let (top, bottom) = (pos2(x, c.y - h * k), pos2(x, c.y + h * k));
+        p.line_segment([top, bottom], Stroke::new(2.0 * LOGO_HW * k, TEXT));
+        p.circle_filled(top, LOGO_HW * k, TEXT);
+        p.circle_filled(bottom, LOGO_HW * k, TEXT);
     }
+}
+
+/// Medidas del logotipo en una rejilla de 64 px centrada (compartidas con el icono de la app y con
+/// `installer/make_icon.py`).
+pub const LOGO_RING: f32 = 28.0;
+/// Medio grosor del anillo y de las barras.
+pub const LOGO_HW: f32 = 3.0;
+/// Barras: (x, media altura sin contar la punta redondeada).
+pub const LOGO_BARS: [(f32, f32); 3] = [(-11.0, 7.0), (0.0, 14.0), (11.0, 10.0)];
+
+/// Cobertura (0..1) del logotipo en el punto (dx, dy) de la rejilla de 64 px, con `aa` px de
+/// suavizado. La usa el icono de la ventana y la bandeja.
+pub fn logo_coverage(dx: f32, dy: f32, aa: f32) -> f32 {
+    let cov = |dist: f32| (0.5 - dist / aa).clamp(0.0, 1.0);
+    let d = (dx * dx + dy * dy).sqrt();
+    let mut a = cov((d - LOGO_RING).abs() - LOGO_HW);
+    for (x, h) in LOGO_BARS {
+        // Distancia a un segmento vertical: barra con puntas redondeadas.
+        let ey = (dy.abs() - h).max(0.0);
+        a = a.max(cov(((dx - x).powi(2) + ey * ey).sqrt() - LOGO_HW));
+    }
+    a
 }
 
 /// Texto que se recorta con "…" si no cabe.

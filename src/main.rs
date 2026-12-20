@@ -171,25 +171,32 @@ fn finish(shared: &Shared, timeout: Duration) {
 fn app_icon() -> eframe::egui::IconData {
     const N: usize = 64;
     let mut rgba = vec![0u8; N * N * 4];
-    let c = (N as f32 - 1.0) / 2.0;
-    let teal = [0x2d, 0xd4, 0xbf];
-    let bars = [(-11.0f32, 10.0f32), (0.0, 18.0), (11.0, 13.0)]; // (x, media altura)
     for y in 0..N {
         for x in 0..N {
-            let (dx, dy) = (x as f32 - c, y as f32 - c);
-            let d = (dx * dx + dy * dy).sqrt();
-            // Cobertura con antialiasing simple (1 px de transición).
-            let ring = (1.0 - ((d - 28.5).abs() - 2.5).clamp(0.0, 1.0)).max(0.0);
-            let disc = (31.5 - d).clamp(0.0, 1.0) * 0.18;
-            let bar = bars
-                .iter()
-                .map(|&(bx, h)| (1.0 - ((dx - bx).abs() - 2.5).clamp(0.0, 1.0)) * (1.0 - (dy.abs() - h).clamp(0.0, 1.0)))
-                .fold(0.0f32, f32::max);
-            let a = ring.max(bar).max(disc);
             let i = (y * N + x) * 4;
-            rgba[i..i + 3].copy_from_slice(&teal);
-            rgba[i + 3] = (a * 255.0) as u8;
+            rgba[i..i + 4].copy_from_slice(&icon_pixel(x as f32 - 31.5, y as f32 - 31.5, 1.0));
         }
     }
     eframe::egui::IconData { rgba, width: N as u32, height: N as u32 }
+}
+
+/// Un píxel del icono en la rejilla de 64 px: cuadrado redondeado negro (degradado suave de arriba
+/// abajo, borde gris) con el logotipo blanco encima. `installer/make_icon.py` hace el mismo dibujo.
+fn icon_pixel(dx: f32, dy: f32, aa: f32) -> [u8; 4] {
+    use ui::widgets::logo_coverage;
+    const HALF: f32 = 31.0;
+    const RADIUS: f32 = 14.0;
+    // Distancia con signo al cuadrado redondeado.
+    let (qx, qy) = (dx.abs() - (HALF - RADIUS), dy.abs() - (HALF - RADIUS));
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - RADIUS;
+    let shape = (0.5 - outside / aa).clamp(0.0, 1.0);
+    let border = (0.5 - (outside + 1.25).abs() / aa + 0.75).clamp(0.0, 1.0);
+    let t = (dy + HALF) / (2.0 * HALF);
+    let bg = 0x22 as f32 * (1.0 - t) + 0x0c as f32 * t;
+    let base = bg + (0x3a as f32 - bg) * border;
+    // El logotipo, algo más pequeño que la rejilla para dejar aire dentro del cuadrado.
+    const SCALE: f32 = 0.72;
+    let mark = logo_coverage(dx / SCALE, dy / SCALE, aa / SCALE);
+    let v = (base + (0xee as f32 - base) * mark).round() as u8;
+    [v, v, v, (shape * 255.0).round() as u8]
 }
