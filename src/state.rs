@@ -96,6 +96,10 @@ pub struct AppInfo {
     /// true si suena directamente en los auriculares, fuera del mezclador (canal sin dispositivo
     /// virtual y la app reproduce en la misma salida que Rust Sonar): capturarla la duplicaría.
     pub direct: bool,
+    /// true si suena en otro dispositivo que el de su canal: empezó a sonar antes de enrutarla y
+    /// Windows no mueve un audio que ya suena. Se arregla al pausar o recargar en la app.
+    #[serde(default)]
+    pub stuck: bool,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]

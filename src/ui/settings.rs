@@ -287,6 +287,10 @@ impl SonarApp {
                     }
                     match &app.error {
                         Some(e) => widgets::pill(ui, tr!("Error", "Error"), DANGER).on_hover_text(e),
+                        None if app.stuck => widgets::pill(ui, tr!("En otro canal", "Wrong channel"), WARN).on_hover_text(tr!(
+                            "Empezó a sonar antes de enrutarla y Windows no mueve un audio que ya suena. Pausa unos segundos o recarga en la app",
+                            "It started playing before it was routed and Windows doesn't move audio that's already playing. Pause for a few seconds or reload in the app"
+                        )),
                         None if app.via_device => widgets::pill(ui, tr!("Enrutada", "Routed"), ACCENT),
                         None if app.direct => widgets::pill(ui, tr!("Directa", "Direct"), WARN)
                             .on_hover_text(tr!("Suena directamente en tus auriculares, fuera del mezclador. Dale un dispositivo virtual a su canal para controlarla", "Plays straight to your headphones, outside the mixer. Give its channel a virtual device to control it")),
@@ -492,7 +496,10 @@ impl SonarApp {
                 }
             });
             ui.end_row();
-            ui.label(RichText::new(tr!("Canal para apps nuevas", "Channel for new apps")).color(TEXT_2));
+            ui.label(RichText::new(tr!("Canal para apps nuevas", "Channel for new apps")).color(TEXT_2)).on_hover_text(tr!(
+                "También es la salida predeterminada de Windows: aquí suena lo que no se puede enrutar, como el vídeo con DRM (Netflix, Crunchyroll…) y las apps que empiezan a sonar antes de enrutarlas",
+                "It's also the Windows default output: anything that can't be routed plays here, like DRM video (Netflix, Crunchyroll…) and apps that start playing before they're routed"
+            ));
             egui::ComboBox::from_id_salt("default_ch")
                 .selected_text(format!("{}  {}", theme::channel_icon(s.default_channel), s.default_channel.label()))
                 .show_ui(ui, |ui| {

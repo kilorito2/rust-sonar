@@ -32,7 +32,7 @@ use crate::dsp::{SmoothedGain, db_to_lin, eq::Equalizer, peak, soft_clip};
 use crate::state::{AppInfo, Devices, Shared};
 use crate::virtual_devices as vdev;
 use parking_lot::{Mutex, RwLock};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread;
@@ -106,12 +106,19 @@ struct Defaults {
     capture: Option<String>,
 }
 
-/// Qué predeterminados queremos: Juego para todo, Chat para comunicaciones y el micro virtual
-/// como micrófono. Solo dispositivos que existan ahora mismo.
+/// Qué predeterminados queremos: el canal para apps nuevas (Juego de fábrica) para todo, Chat para
+/// comunicaciones y el micro virtual como micrófono. Solo dispositivos que existan ahora mismo.
+///
+/// El predeterminado importa más de lo que parece: lo que Windows no deja enrutar suena ahí. Es el
+/// caso del vídeo con DRM (`mfpmp`, el reproductor protegido: no guarda salida por app ni se mueve
+/// al pedírsela) y de cualquier app que empiece a sonar antes de que la enrutemos.
 fn wanted_defaults(s: &Settings, devices: &Devices) -> Defaults {
     let exists = |id: &Option<String>| id.clone().filter(|id| devices.outputs.iter().any(|d| &d.id == id));
-    // Sin dispositivo de Juego, la salida silenciosa (modo sin dispositivos virtuales).
-    let render = exists(&s.channel(Channel::Game).device).or_else(|| exists(&s.sink_device));
+    // Sin dispositivo en ese canal, el de Juego; sin ninguno, la salida silenciosa (modo sin
+    // dispositivos virtuales).
+    let render = exists(&s.channel(s.default_channel).device)
+        .or_else(|| exists(&s.channel(Channel::Game).device))
+        .or_else(|| exists(&s.sink_device));
     let communications = exists(&s.channel(Channel::Chat).device).or_else(|| render.clone());
     let capture = if s.mic.enabled { vdev::virtual_mic_input(s, &devices.outputs, &devices.inputs) } else { None };
     Defaults { render, communications, capture }
@@ -403,6 +410,29 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         }
         let settings = shared.snapshot();
 
+        // Enrutado por adelantado: cada programa con canal asignado se enruta en cuanto arranca,
+        // aunque aún no suene. Windows no mueve un audio que ya está sonando (lo deja en el
+        // predeterminado hasta que la app lo reabre), así que hay que llegar antes de que reproduzca
+        // (p. ej. Michi/WebView2 abriéndose después de reiniciar Rust Sonar, que borra las salidas
+        // por app al cerrarse).
+        let routed_names: HashSet<String> = settings
+            .app_routes
+            .iter()
+            .filter(|(name, ch)| channel_device[ch.index()].is_some() && !settings.is_ignored(name))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let (early, alive) = wasapi::running_processes(&routed_names);
+        for (pid, name) in early {
+            if applied.contains_key(&pid) {
+                continue;
+            }
+            let target = channel_device[settings.route_for(&name).index()].clone();
+            if routing::set_app_output(pid, target.as_deref()).is_ok() {
+                routed_any = true;
+            }
+            applied.insert(pid, target);
+        }
+
         let active_output = shared.active_output.read().clone();
         let mut infos = Vec::new();
         for p in &procs {
@@ -458,6 +488,9 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
                 error: routing_errors.get(&p.pid).cloned().or_else(|| src.and_then(|s| s.error.lock().clone())),
                 via_device: target.is_some(),
                 direct,
+                // Suena en un dispositivo que no es el de su canal: Windows no lo moverá hasta que
+                // la app vuelva a abrir el audio.
+                stuck: target.as_ref().is_some_and(|t| !p.devices.is_empty() && !p.devices.contains(t)),
             });
         }
         // Un proceso anidado con el mismo nombre que otra app (el `mfpmp` de un navegador) se muestra
@@ -469,6 +502,7 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
                 Some(host) => {
                     host.peak = host.peak.max(kid.peak);
                     host.error = host.error.take().or(kid.error);
+                    host.stuck |= kid.stuck;
                 }
                 None => infos.push(kid),
             }
@@ -482,7 +516,7 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
             }
             alive
         });
-        applied.retain(|pid, _| procs.iter().any(|p| p.pid == *pid));
+        applied.retain(|pid, _| alive.contains(pid) || procs.iter().any(|p| p.pid == *pid));
         routing_errors.retain(|pid, _| procs.iter().any(|p| p.pid == *pid));
 
         infos.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.pid.cmp(&b.pid)));

@@ -686,9 +686,10 @@ fn app_row(ui: &mut Ui, app: &AppInfo, color: Color32) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.label(RichText::new(icons::GRIP).font(theme::icon(12.0)).color(TEXT_3));
-                    let warn = app.error.is_some();
+                    let warn = app.error.is_some() || app.stuck;
                     let icon = if warn { icons::WARNING } else { icons::APP };
-                    ui.label(RichText::new(icon).font(theme::icon(13.0)).color(if warn { DANGER } else { TEXT_2 }));
+                    let warn_color = if app.error.is_some() { DANGER } else { WARN };
+                    ui.label(RichText::new(icon).font(theme::icon(13.0)).color(if warn { warn_color } else { TEXT_2 }));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         widgets::activity_dot(ui, app.peak > 0.001 || app.via_device, color);
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -700,6 +701,11 @@ fn app_row(ui: &mut Ui, app: &AppInfo, color: Color32) {
     });
     let tip = match &app.error {
         Some(e) => trf!("No se puede capturar: {e}", "Can't capture: {e}"),
+        None if app.stuck => tr!(
+            "Sigue sonando en otro canal: empezó a sonar antes de enrutarla y Windows no mueve un audio que ya suena. Pausa unos segundos o recarga en la app y pasará a este canal",
+            "Still playing on another channel: it started before it was routed and Windows doesn't move audio that's already playing. Pause for a few seconds or reload in the app and it'll move here"
+        )
+        .to_string(),
         None if app.via_device => trf!("PID {} · suena en el dispositivo virtual del canal", "PID {} · playing on the channel's virtual device", app.pid),
         None if app.direct => trf!("PID {} · suena directamente en los auriculares, fuera del mezclador", "PID {} · playing straight to the headphones, outside the mixer", app.pid),
         None => trf!("PID {} · arrástrala a otro canal", "PID {} · drag it to another channel", app.pid),

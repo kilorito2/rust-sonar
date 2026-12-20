@@ -289,6 +289,22 @@ pub fn process_running(names: &[&str]) -> bool {
     found
 }
 
+/// Procesos en marcha cuyo ejecutable (sin .exe, en minúsculas) está en `names`, como (pid,
+/// nombre), y el pid de todos los procesos en marcha.
+pub fn running_processes(names: &HashSet<String>) -> (Vec<(u32, String)>, HashSet<u32>) {
+    let (mut found, mut alive) = (Vec::new(), HashSet::new());
+    for_each_process(|entry| {
+        alive.insert(entry.th32ProcessID);
+        let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+        let exe = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+        let stem = exe.strip_suffix(".exe").unwrap_or(&exe);
+        if names.contains(stem) {
+            found.push((entry.th32ProcessID, stem.to_string()));
+        }
+    });
+    (found, alive)
+}
+
 fn for_each_process(mut f: impl FnMut(&PROCESSENTRY32W)) {
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
@@ -902,6 +918,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ¿La captura por proceso sigue oyendo una sesión silenciada? Con `RUST_SONAR_PID` sonando en el
+    /// dispositivo cuyo nombre contiene `RUST_SONAR_DEV`: mide 1 s el loopback del proceso y el del
+    /// dispositivo, silencia la sesión del proceso en ese dispositivo, mide otra vez y la vuelve a
+    /// activar. `cargo test -- --ignored probe_mute_vs_process_loopback --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_mute_vs_process_loopback() {
+        let _com = ComGuard::init();
+        let pid: u32 = std::env::var("RUST_SONAR_PID").unwrap().parse().unwrap();
+        let dev_name = std::env::var("RUST_SONAR_DEV").unwrap_or_else(|_| "Juego".into());
+        let dev = list_devices(eRender).unwrap().into_iter().find(|d| d.name.contains(&dev_name)).expect("dispositivo");
+        let (imm, _, _) = get_device(Some(&dev.id), eRender).unwrap();
+        let mut dev_cap = CaptureStream::loopback(&imm).unwrap();
+        let mut proc_cap = match CaptureStream::process_loopback(pid) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                println!("captura por proceso de {pid}: ERROR {e:#}");
+                None
+            }
+        };
+        let session_volume = || -> Option<ISimpleAudioVolume> {
+            unsafe {
+                let mgr = imm.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).ok()?;
+                let list = mgr.GetSessionEnumerator().ok()?;
+                for i in 0..list.GetCount().ok()? {
+                    let ctl = list.GetSession(i).ok()?;
+                    if ctl.cast::<IAudioSessionControl2>().ok()?.GetProcessId().ok()? == pid && ctl.GetState().ok()? == AudioSessionStateActive {
+                        return ctl.cast::<ISimpleAudioVolume>().ok();
+                    }
+                }
+                None
+            }
+        };
+        let mut scratch = Vec::new();
+        let mut measure = |label: &str, dev_cap: &mut CaptureStream, proc_cap: &mut Option<CaptureStream>| {
+            let (mut d, mut p) = (0f32, 0f32);
+            for _ in 0..50 {
+                dev_cap.read(20, &mut scratch, |s| d = d.max(crate::dsp::peak(s))).unwrap();
+                if let Some(c) = proc_cap.as_mut() {
+                    c.read(0, &mut scratch, |s| p = p.max(crate::dsp::peak(s))).unwrap();
+                }
+            }
+            println!("{label}: pico dispositivo {d:.3} | pico captura por proceso {p:.3}");
+        };
+        measure("sin tocar", &mut dev_cap, &mut proc_cap);
+        let Some(vol) = session_volume() else {
+            println!("el proceso no tiene sesión activa en {}", dev.name);
+            return;
+        };
+        unsafe { vol.SetMute(true, std::ptr::null()).unwrap() };
+        std::thread::sleep(Duration::from_millis(150));
+        measure("sesión silenciada", &mut dev_cap, &mut proc_cap);
+        unsafe { vol.SetMute(false, std::ptr::null()).unwrap() };
+        println!("sesión reactivada");
     }
 
     /// Pico de cada sesión activa frente al pico del loopback de cada salida, cada 100 ms durante 6 s.
