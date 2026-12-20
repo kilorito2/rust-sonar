@@ -337,6 +337,57 @@ mod tests {
         assert_eq!(get_app_output(pid).unwrap(), None);
     }
 
+    /// ¿Se mueve un flujo que ya suena si se vuelve a pedir su salida? Quita y vuelve a poner la
+    /// salida pedida del proceso `RUST_SONAR_PID` y mira en qué dispositivo suena antes y después.
+    /// `cargo test -- --ignored probe_reroute --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_reroute() {
+        use crate::audio::wasapi;
+        let _com = wasapi::ComGuard::init();
+        let pid: u32 = std::env::var("RUST_SONAR_PID").expect("RUST_SONAR_PID").parse().unwrap();
+        let outs = wasapi::list_devices(eRender).unwrap();
+        let name = |id: &str| outs.iter().find(|d| d.id == id).map(|d| d.name.clone()).unwrap_or_else(|| format!("? {id}"));
+        let on = || -> Vec<String> {
+            wasapi::list_session_processes().unwrap().into_iter().filter(|p| p.pid == pid).flat_map(|p| p.devices).map(|d| name(&d)).collect()
+        };
+        let wanted = get_app_output(pid).unwrap().expect("el proceso no tiene salida pedida");
+        println!("pedida: {} | antes suena en: {:?}", name(&wanted), on());
+        set_app_output(pid, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        set_app_output(pid, Some(&wanted)).unwrap();
+        for ms in [300, 1000, 2500] {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            println!("tras {ms} ms suena en: {:?}", on());
+        }
+    }
+
+    /// ¿Reabre su audio un proceso (Chromium/WebView2) si cambia un instante la salida predeterminada
+    /// de Windows? Pone de predeterminada la salida pedida por `RUST_SONAR_PID`, vuelve a dejar la de
+    /// antes y mira dónde suena. `cargo test -- --ignored probe_default_toggle --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_default_toggle() {
+        use crate::audio::wasapi;
+        let _com = wasapi::ComGuard::init();
+        let pid: u32 = std::env::var("RUST_SONAR_PID").expect("RUST_SONAR_PID").parse().unwrap();
+        let outs = wasapi::list_devices(eRender).unwrap();
+        let name = |id: &str| outs.iter().find(|d| d.id == id).map(|d| d.name.clone()).unwrap_or_else(|| format!("? {id}"));
+        let on = || -> Vec<String> {
+            wasapi::list_session_processes().unwrap().into_iter().filter(|p| p.pid == pid).flat_map(|p| p.devices).map(|d| name(&d)).collect()
+        };
+        let wanted = get_app_output(pid).unwrap().expect("el proceso no tiene salida pedida");
+        let before = wasapi::default_device_id(eRender, eConsole).expect("predeterminada");
+        println!("pedida: {} | predeterminada: {} | antes suena en: {:?}", name(&wanted), name(&before), on());
+        set_default_device(&wanted, &[eConsole, eMultimedia]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        set_default_device(&before, &[eConsole, eMultimedia]).unwrap();
+        for ms in [300, 1000, 2500] {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            println!("tras {ms} ms suena en: {:?}", on());
+        }
+    }
+
     /// Diagnóstico (solo lee): por cada app que suena, en qué dispositivo está de verdad y qué salida
     /// tiene pedida en Windows. `cargo test --release -- --ignored probe_app_routing --nocapture`
     #[test]
