@@ -1,6 +1,7 @@
 //! Widgets dibujados a mano para que la app no parezca "egui por defecto": fader de mesa de
 //! mezclas, vúmetro de LEDs, interruptor animado, botones de icono, slider de ChatMix, tarjetas…
 
+use super::logo_shape::{LOGO_BARS, LOGO_HW, LOGO_RING};
 use super::theme::{self, *};
 use crate::state::DeviceInfo;
 use eframe::egui::{
@@ -422,28 +423,6 @@ pub fn logo(ui: &mut Ui, size: f32) {
         p.circle_filled(top, LOGO_HW * k, TEXT);
         p.circle_filled(bottom, LOGO_HW * k, TEXT);
     }
-}
-
-/// Medidas del logotipo en una rejilla de 64 px centrada (compartidas con el icono de la app y con
-/// `installer/make_icon.py`).
-pub const LOGO_RING: f32 = 28.0;
-/// Medio grosor del anillo y de las barras.
-pub const LOGO_HW: f32 = 3.0;
-/// Barras: (x, media altura sin contar la punta redondeada).
-pub const LOGO_BARS: [(f32, f32); 3] = [(-11.0, 7.0), (0.0, 14.0), (11.0, 10.0)];
-
-/// Cobertura (0..1) del logotipo en el punto (dx, dy) de la rejilla de 64 px, con `aa` px de
-/// suavizado. La usa el icono de la ventana y la bandeja.
-pub fn logo_coverage(dx: f32, dy: f32, aa: f32) -> f32 {
-    let cov = |dist: f32| (0.5 - dist / aa).clamp(0.0, 1.0);
-    let d = (dx * dx + dy * dy).sqrt();
-    let mut a = cov((d - LOGO_RING).abs() - LOGO_HW);
-    for (x, h) in LOGO_BARS {
-        // Distancia a un segmento vertical: barra con puntas redondeadas.
-        let ey = (dy.abs() - h).max(0.0);
-        a = a.max(cov(((dx - x).powi(2) + ey * ey).sqrt() - LOGO_HW));
-    }
-    a
 }
 
 /// Texto que se recorta con "…" si no cabe.

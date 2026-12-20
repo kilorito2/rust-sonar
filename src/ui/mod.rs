@@ -2,6 +2,7 @@
 //!
 //! - `theme`: paleta, tipografía (Inter) y estilo de egui.
 //! - `icons`: iconos Phosphor.
+//! - `logo_shape`: geometría del logotipo y del icono (compartida con el instalador).
 //! - `widgets`: fader, vúmetros, interruptores, tarjetas… dibujados a mano.
 //! - `eq_editor`: ecualizador con gráfica interactiva.
 //! - `mixer`, `mic`, `settings`: vistas. El mezclador tiene pestañas arriba (Mezcla, un canal cada
@@ -13,6 +14,7 @@
 pub mod client;
 mod eq_editor;
 pub(crate) mod icons;
+pub(crate) mod logo_shape;
 mod mic;
 mod mixer;
 mod settings;
