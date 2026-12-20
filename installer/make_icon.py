@@ -1,4 +1,4 @@
-"""Genera assets/rust_sonar.ico con el mismo dibujo que `icon_pixel()` de main.rs
+"""Genera assets/rust_sonar.ico con el mismo dibujo que `icon_pixel()` de src/ui/logo_shape.rs
 (cuadrado redondeado negro con el logotipo blanco: anillo con tres barras de onda), en los
 tamaños que usa Windows.
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 
-# Medidas en la rejilla de 64 px (las mismas que LOGO_* en src/ui/widgets.rs).
+# Medidas en la rejilla de 64 px (las mismas que LOGO_* en src/ui/logo_shape.rs).
 LOGO_RING = 28.0
 LOGO_HW = 3.0
 LOGO_BARS = ((-11.0, 7.0), (0.0, 14.0), (11.0, 10.0))

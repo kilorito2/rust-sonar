@@ -1,6 +1,10 @@
 //! Instalador de Rust Sonar con la misma estética que la app: ventana sin marco, panel de marca con
 //! los pasos, bienvenida, opciones con interruptores, progreso en vivo y pantalla final.
 //!
+//! El fondo reacciona al ratón: una rejilla de puntos que se ilumina y se aparta del cursor, un foco
+//! de luz que lo sigue, ondas de sonar en cada clic (y solas desde el logo) y ondas de colores con
+//! resplandor abajo, como las líneas de una gráfica, que crecen al pasar el ratón por encima.
+//!
 //! El trabajo lo hace el instalador de Inno Setup que va incrustado (`RUST_SONAR_PAYLOAD`): se
 //! extrae a la carpeta temporal y se ejecuta como administrador en modo invisible
 //! (`/VERYSILENT`). Su registro (`/LOG`) se va leyendo para saber por qué paso va.
@@ -9,7 +13,7 @@
 
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Layout, Margin, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    Shape, Stroke, StrokeKind, Ui, Vec2, emath::TSTransform, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -56,6 +60,10 @@ fn label(es: &'static str) -> &'static str {
     }
 }
 
+/// Geometría del logotipo, la misma que usa la app.
+#[path = "../../../src/ui/logo_shape.rs"]
+mod logo_shape;
+
 const PAYLOAD: &[u8] = include_bytes!(env!("RUST_SONAR_PAYLOAD"));
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// AppId del script de Inno + "_is1": clave de desinstalación si ya está instalado.
@@ -68,22 +76,24 @@ const UNINSTALL_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Unins
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
-const BG: Color32 = rgb(0x0d, 0x0f, 0x13);
-const SIDEBAR: Color32 = rgb(0x11, 0x14, 0x19);
-const SURFACE: Color32 = rgb(0x16, 0x1a, 0x21);
-const SURFACE_2: Color32 = rgb(0x1c, 0x21, 0x2a);
-const SURFACE_3: Color32 = rgb(0x25, 0x2b, 0x36);
-const BORDER: Color32 = rgb(0x24, 0x2a, 0x34);
-const BORDER_STRONG: Color32 = rgb(0x34, 0x3c, 0x4a);
-const TEXT: Color32 = rgb(0xe6, 0xe9, 0xef);
-const TEXT_2: Color32 = rgb(0x9a, 0xa3, 0xb2);
-const TEXT_3: Color32 = rgb(0x67, 0x70, 0x80);
-const ACCENT: Color32 = rgb(0x2d, 0xd4, 0xbf);
+const BG: Color32 = rgb(0x0a, 0x0a, 0x0a);
+const SIDEBAR: Color32 = rgb(0x0e, 0x0e, 0x0e);
+const SURFACE: Color32 = rgb(0x13, 0x13, 0x13);
+const SURFACE_2: Color32 = rgb(0x1a, 0x1a, 0x1a);
+const SURFACE_3: Color32 = rgb(0x25, 0x25, 0x25);
+const BORDER: Color32 = rgb(0x21, 0x21, 0x21);
+const BORDER_STRONG: Color32 = rgb(0x33, 0x33, 0x33);
+const TEXT: Color32 = rgb(0xed, 0xed, 0xed);
+const TEXT_2: Color32 = rgb(0xa1, 0xa1, 0xa1);
+const TEXT_3: Color32 = rgb(0x6b, 0x6b, 0x6b);
+/// Acento neutro, como en la app: el color queda para los canales.
+const ACCENT: Color32 = rgb(0xe8, 0xe8, 0xe8);
 const DANGER: Color32 = rgb(0xf8, 0x71, 0x71);
-const OK: Color32 = rgb(0x4a, 0xde, 0x80);
+const OK: Color32 = rgb(0x34, 0xd3, 0x99);
+const HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(0x16, 0x16, 0x16, 0x16);
 const CHANNELS: [(&str, &str, Color32); 5] = [
-    ("Juego", icons::GAME, rgb(0x84, 0xcc, 0x16)),
-    ("Chat", icons::CHAT, rgb(0x38, 0xbd, 0xf8)),
+    ("Juego", icons::GAME, rgb(0x34, 0xd3, 0x99)),
+    ("Chat", icons::CHAT, rgb(0x60, 0xa5, 0xfa)),
     ("Media", icons::MEDIA, rgb(0xfb, 0xbf, 0x24)),
     ("Aux", icons::AUX, rgb(0xa7, 0x8b, 0xfa)),
     ("Micro", icons::MICROPHONE, rgb(0xf4, 0x72, 0xb6)),
@@ -124,6 +134,9 @@ fn medium(size: f32) -> FontId {
 fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("semibold".into()))
 }
+fn mono(size: f32) -> FontId {
+    FontId::monospace(size)
+}
 fn icon(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
@@ -156,7 +169,7 @@ fn install_style(ctx: &egui::Context) {
         *v = egui::Visuals::dark();
         v.panel_fill = BG;
         v.extreme_bg_color = SURFACE;
-        v.selection.bg_fill = ACCENT.gamma_multiply(0.28);
+        v.selection.bg_fill = rgb(0x5a, 0x5a, 0x5a);
         v.selection.stroke = Stroke::new(1.0, ACCENT);
         v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
@@ -498,6 +511,257 @@ fn run_install(tasks: String, dir: String, progress: Arc<Mutex<Progress>>) {
 // Asistente
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// Fondo interactivo: foco que sigue al ratón, rejilla de puntos, ondas de sonar y partículas
+// ---------------------------------------------------------------------------------------------
+
+/// Velocidad (px/s) y vida (s) de una onda de sonar.
+const RIPPLE_SPEED: f32 = 430.0;
+const RIPPLE_LIFE: f32 = 1.9;
+/// Separación de la rejilla de puntos del fondo.
+const DOT_GAP: f32 = 22.0;
+/// Radio de influencia del cursor sobre los puntos.
+const CURSOR_REACH: f32 = 150.0;
+
+struct Ripple {
+    pos: Pos2,
+    start: f64,
+    color: Color32,
+    strength: f32,
+}
+
+struct Particle {
+    pos: Pos2,
+    vel: Vec2,
+    color: Color32,
+    born: f64,
+    life: f32,
+    size: f32,
+    angle: f32,
+    spin: f32,
+}
+
+/// Estado de los efectos del fondo, compartido por el panel de marca y el de contenido para que una
+/// onda cruce toda la ventana.
+#[derive(Default)]
+struct Fx {
+    /// Foco suavizado (persigue al cursor) y su intensidad (0 con el ratón fuera de la ventana).
+    spot: Option<Pos2>,
+    spot_a: f32,
+    ripples: Vec<Ripple>,
+    particles: Vec<Particle>,
+    /// Próxima onda automática desde el logo.
+    next_ping: f64,
+    /// Centro del logo (lo apunta el panel de marca al dibujarlo).
+    logo: Option<Pos2>,
+    seed: u32,
+    /// Ya salió el confeti de la pantalla final.
+    burst_done: bool,
+}
+
+impl Fx {
+    fn rand(&mut self) -> f32 {
+        // xorshift: basta para repartir partículas.
+        let mut x = if self.seed == 0 { 0x9e37_79b9 } else { self.seed };
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.seed = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    fn ping(&mut self, pos: Pos2, time: f64, color: Color32, strength: f32) {
+        self.ripples.push(Ripple { pos, start: time, color, strength });
+    }
+
+    /// Explosión de confeti con los colores de los canales.
+    fn burst(&mut self, pos: Pos2, time: f64, n: usize, speed: f32) {
+        for _ in 0..n {
+            let a = self.rand() * std::f32::consts::TAU;
+            let v = speed * (0.35 + 0.65 * self.rand());
+            let color = CHANNELS[(self.rand() * CHANNELS.len() as f32) as usize % CHANNELS.len()].2;
+            let p = Particle {
+                pos,
+                vel: vec2(a.cos(), a.sin() * 0.8 - 0.55) * v,
+                color,
+                born: time,
+                life: 1.4 + self.rand() * 1.1,
+                size: 3.0 + self.rand() * 4.0,
+                angle: self.rand() * 6.0,
+                spin: (self.rand() - 0.5) * 14.0,
+            };
+            self.particles.push(p);
+        }
+    }
+
+    /// Un paso de la simulación: cursor, clics, ondas automáticas y partículas.
+    fn update(&mut self, ctx: &egui::Context) {
+        let (time, dt, hover, pressed, press_pos) = ctx.input(|i| (i.time, i.stable_dt.min(0.05), i.pointer.hover_pos(), i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        // Solo para revisar los efectos en capturas: `RUST_SONAR_SETUP_POINTER=x,y` hace de ratón
+        // quieto en ese punto y lanza una onda desde él cada 1,2 s.
+        let fake = demo_pointer();
+        let hover = hover.or(fake);
+        if let Some(f) = fake {
+            if self.ripples.last().is_none_or(|r| time - r.start > 1.2) {
+                self.ping(f, time, ACCENT, 1.0);
+            }
+        }
+        match hover {
+            Some(h) => {
+                let s = self.spot.get_or_insert(h);
+                *s += (h - *s) * (dt * 10.0).min(1.0);
+                self.spot_a += (1.0 - self.spot_a) * (dt * 6.0).min(1.0);
+            }
+            None => self.spot_a -= self.spot_a * (dt * 4.0).min(1.0),
+        }
+        if pressed {
+            if let Some(p) = press_pos {
+                self.ping(p, time, ACCENT, 1.0);
+            }
+        }
+        if time >= self.next_ping {
+            if let Some(logo) = self.logo {
+                if self.next_ping > 0.0 {
+                    self.ping(logo, time, ACCENT, 0.55);
+                }
+            }
+            self.next_ping = time + 4.5;
+        }
+        self.ripples.retain(|r| ((time - r.start) as f32) < RIPPLE_LIFE);
+        for p in &mut self.particles {
+            p.vel.y += 620.0 * dt;
+            p.vel *= 1.0 - 0.9 * dt;
+            p.pos += p.vel * dt;
+            p.angle += p.spin * dt;
+        }
+        self.particles.retain(|p| ((time - p.born) as f32) < p.life);
+    }
+
+    /// Cuánto brilla y hacia dónde se desplaza un punto en `pos` (cursor + ondas).
+    fn field(&self, pos: Pos2, time: f64) -> (f32, Vec2) {
+        let mut glow = 0.0;
+        let mut push = Vec2::ZERO;
+        if let Some(s) = self.spot {
+            let d = pos - s;
+            let dist = d.length();
+            let f = (1.0 - dist / CURSOR_REACH).max(0.0);
+            let f = f * f * self.spot_a;
+            glow += f;
+            if dist > 0.5 {
+                push += d / dist * 8.0 * f;
+            }
+        }
+        for r in &self.ripples {
+            let age = (time - r.start) as f32;
+            let d = pos - r.pos;
+            let dist = d.length();
+            let band = (1.0 - (dist - age * RIPPLE_SPEED).abs() / 28.0).max(0.0) * (1.0 - age / RIPPLE_LIFE).max(0.0) * r.strength;
+            glow += band;
+            if dist > 0.5 {
+                push += d / dist * 6.0 * band;
+            }
+        }
+        (glow.min(1.0), push)
+    }
+}
+
+fn demo_pointer() -> Option<Pos2> {
+    static P: std::sync::OnceLock<Option<Pos2>> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let v = std::env::var("RUST_SONAR_SETUP_POINTER").ok()?;
+        let (x, y) = v.split_once(',')?;
+        Some(pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
+    })
+}
+
+/// Fondo de un panel: color base, foco del cursor, rejilla de puntos y ondas de sonar.
+fn paint_background(p: &egui::Painter, rect: Rect, fx: &Fx, time: f64, base: Color32, dots: f32) {
+    p.rect_filled(rect, CornerRadius::ZERO, base);
+    if let Some(s) = fx.spot {
+        // Foco: círculos concéntricos casi transparentes = degradado radial.
+        for k in 0..16 {
+            let f = k as f32 / 16.0;
+            p.circle_filled(s, 12.0 + 300.0 * (1.0 - f), Color32::from_white_alpha((3.0 * fx.spot_a) as u8));
+        }
+    }
+    // Rejilla alineada a la ventana (no al panel) para que los puntos sigan de un panel al otro.
+    let (x0, y0) = ((rect.left() / DOT_GAP).ceil() * DOT_GAP, (rect.top() / DOT_GAP).ceil() * DOT_GAP);
+    let mut y = y0;
+    while y < rect.bottom() {
+        let mut x = x0;
+        while x < rect.right() {
+            let (glow, push) = fx.field(pos2(x, y), time);
+            let a = dots * (0.07 + 0.6 * glow);
+            p.circle_filled(pos2(x, y) + push, 0.9 + 1.0 * glow, Color32::from_white_alpha((a * 255.0) as u8));
+            x += DOT_GAP;
+        }
+        y += DOT_GAP;
+    }
+    for r in &fx.ripples {
+        let age = (time - r.start) as f32;
+        let k = (1.0 - age / RIPPLE_LIFE).max(0.0).powi(2) * r.strength;
+        let rad = age * RIPPLE_SPEED;
+        p.circle_stroke(r.pos, rad, Stroke::new(1.5, r.color.gamma_multiply(0.30 * k)));
+        p.circle_stroke(r.pos, rad * 0.72, Stroke::new(1.0, r.color.gamma_multiply(0.14 * k)));
+    }
+}
+
+/// Ondas de colores con resplandor (una por canal). Crecen donde está el cursor.
+fn paint_waves(p: &egui::Painter, band: Rect, fx: &Fx, time: f64) {
+    let t = time as f32;
+    let near = fx.spot.filter(|s| band.expand(90.0).contains(*s));
+    for (i, (_, _, color)) in CHANNELS.iter().enumerate() {
+        let fi = i as f32;
+        let pts: Vec<Pos2> = (0..=90)
+            .map(|k| {
+                let u = k as f32 / 90.0;
+                let x = band.left() + band.width() * u;
+                let bump = near.map_or(0.0, |s| (-((x - s.x) / 110.0).powi(2)).exp() * fx.spot_a);
+                // Se apagan hacia los bordes para no cortar en seco.
+                let env = (u * std::f32::consts::PI).sin().powf(0.7);
+                let amp = (8.0 + fi * 3.0 + 30.0 * bump) * env;
+                let y = band.center().y + (fi - 2.0) * 5.0 + amp * (x * 0.011 * (1.0 + fi * 0.13) + t * (0.55 + fi * 0.17) + fi * 1.3).sin();
+                pos2(x, y)
+            })
+            .collect();
+        for (w, a) in [(9.0, 0.035), (5.0, 0.07), (2.6, 0.14)] {
+            p.add(Shape::line(pts.clone(), Stroke::new(w, color.gamma_multiply(a))));
+        }
+        p.add(Shape::line(pts, Stroke::new(1.4, color.gamma_multiply(0.55))));
+    }
+}
+
+/// Confeti (rectangulitos que giran) por encima de todo.
+fn paint_particles(ctx: &egui::Context, fx: &Fx, time: f64) {
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("confeti")));
+    for q in &fx.particles {
+        let age = ((time - q.born) as f32 / q.life).clamp(0.0, 1.0);
+        let fade = 1.0 - age.powi(3);
+        let (s, c) = q.angle.sin_cos();
+        let half = vec2(q.size, q.size * 0.45);
+        // Se ve girar en 3D: el ancho aparente oscila.
+        let w = half.x * (q.angle * 1.7).cos().abs().max(0.25);
+        let corners = [vec2(-w, -half.y), vec2(w, -half.y), vec2(w, half.y), vec2(-w, half.y)];
+        let pts: Vec<Pos2> = corners.iter().map(|v| q.pos + vec2(v.x * c - v.y * s, v.x * s + v.y * c)).collect();
+        p.add(Shape::convex_polygon(pts, q.color.gamma_multiply(fade), Stroke::NONE));
+    }
+}
+
+/// Entrada escalonada: 0→1 para el elemento `idx` de una página que empezó en `since`.
+fn stagger(since: Instant, idx: usize) -> f32 {
+    let t = ((since.elapsed().as_secs_f32() - 0.06 - idx as f32 * 0.055) / 0.42).clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Dibuja `add` con la entrada `e` (0..1): aparece y sube unos píxeles.
+fn reveal<R>(ui: &mut Ui, e: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.multiply_opacity(e);
+        ui.with_visual_transform(TSTransform::from_translation(vec2(0.0, (1.0 - e) * 14.0)), add).inner
+    })
+    .inner
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Welcome,
@@ -520,6 +784,10 @@ struct Setup {
     progress: Arc<Mutex<Progress>>,
     /// Valor mostrado de la barra (persigue al real con suavidad).
     shown: f32,
+    /// Efectos del fondo (ratón, ondas, confeti).
+    fx: Fx,
+    /// Sentido de la última transición: 1 = adelante (entra por la derecha), -1 = atrás.
+    nav_dir: f32,
 }
 
 impl Setup {
@@ -542,6 +810,8 @@ impl Setup {
             upgrade,
             progress: Arc::new(Mutex::new(Progress::default())),
             shown: 0.0,
+            fx: Fx::default(),
+            nav_dir: 1.0,
         };
         setup.demo();
         // Prueba de extremo a extremo sin pulsar nada (instala de verdad con las opciones por defecto).
@@ -585,6 +855,7 @@ impl Setup {
     }
 
     fn go(&mut self, page: Page) {
+        self.nav_dir = if page >= self.page { 1.0 } else { -1.0 };
         self.page = page;
         self.page_since = Instant::now();
     }
@@ -619,36 +890,41 @@ impl eframe::App for Setup {
         if self.page == Page::Installing && self.progress.lock().unwrap().result.is_some() {
             self.go(Page::Done);
         }
+        self.fx.update(ui.ctx());
+        let time = ui.input(|i| i.time);
 
         egui::Panel::left("brand")
             .exact_size(260.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(Margin { left: 28, right: 24, top: 30, bottom: 24 }))
-            .show(ui, |ui| self.brand(ui));
+            .frame(egui::Frame::new().inner_margin(Margin { left: 28, right: 24, top: 30, bottom: 24 }))
+            .show(ui, |ui| {
+                paint_background(ui.painter(), ui.clip_rect(), &self.fx, time, SIDEBAR, 0.75);
+                let r = ui.clip_rect();
+                ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, BORDER));
+                self.brand(ui)
+            });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let full = ui.max_rect();
-            ui.painter().rect_filled(full, CornerRadius::ZERO, BG);
-            // Brillo turquesa muy suave arriba a la derecha (círculos concéntricos = degradado).
-            for k in 0..14 {
-                let f = k as f32 / 14.0;
-                ui.painter().circle_filled(pos2(full.right() - 30.0, full.top() + 10.0), 260.0 * (1.0 - f), ACCENT.gamma_multiply(0.006));
-            }
+            paint_background(ui.painter(), full, &self.fx, time, BG, 1.0);
+            paint_waves(ui.painter(), Rect::from_min_max(pos2(full.left(), full.bottom() - 150.0), pos2(full.right(), full.bottom() - 40.0)), &self.fx, time);
             self.title_bar(ui, full);
             let content = Rect::from_min_max(pos2(full.left() + 44.0, full.top() + 52.0), pos2(full.right() - 44.0, full.bottom() - 32.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
-            // Entrada suave de cada página.
-            let t = (self.page_since.elapsed().as_secs_f32() / 0.28).min(1.0);
-            let ease = 1.0 - (1.0 - t).powi(3);
+            // Transición de página: entra deslizándose desde el lado hacia el que se avanza.
+            let t = (self.page_since.elapsed().as_secs_f32() / 0.45).min(1.0);
+            let ease = 1.0 - (1.0 - t).powi(4);
             child.multiply_opacity(ease);
-            child.add_space((1.0 - ease) * 14.0);
-            match self.page {
-                Page::Welcome => self.welcome(&mut child),
-                Page::Options => self.options(&mut child),
-                Page::Installing => self.installing(&mut child),
-                Page::Done => self.done(&mut child),
-            }
+            let shift = TSTransform::from_translation(vec2(self.nav_dir * (1.0 - ease) * 42.0, 0.0));
+            child.with_visual_transform(shift, |ui| match self.page {
+                Page::Welcome => self.welcome(ui),
+                Page::Options => self.options(ui),
+                Page::Installing => self.installing(ui),
+                Page::Done => self.done(ui),
+            });
         });
+
+        paint_particles(ui.ctx(), &self.fx, time);
 
         // Borde fino de la ventana.
         let screen = ui.ctx().content_rect();
@@ -668,15 +944,30 @@ impl Setup {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
 
-        let (rect, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
-        paint_logo(ui.painter(), rect.center(), 30.0);
+        // Logo: «suena» (barras que se mueven y ondas de sonar); al pasar el ratón se anima más y al
+        // hacer clic lanza una onda grande con confeti.
+        let (rect, resp) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::click());
+        let energy = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.35);
+        let time = ui.input(|i| i.time);
+        self.fx.logo = Some(rect.center());
+        paint_logo(ui.painter(), rect.center(), 28.0 * (1.0 + 0.06 * energy), time as f32, energy);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            self.fx.ping(rect.center(), time, ACCENT, 1.4);
+            self.fx.burst(rect.center(), time, 26, 320.0);
+        }
         ui.add_space(8.0);
         ui.label(RichText::new("Rust Sonar").font(semibold(24.0)).color(TEXT));
-        ui.label(RichText::new(format!("{} · v{VERSION}", if self.upgrade { tr!("Actualización", "Update") } else { tr!("Instalador", "Installer") })).font(regular(12.5)).color(TEXT_3));
+        ui.label(RichText::new(format!("{} · v{VERSION}", if self.upgrade { tr!("Actualización", "Update") } else { tr!("Instalador", "Installer") })).font(mono(12.0)).color(TEXT_3));
         ui.add_space(34.0);
 
-        // Pasos.
+        // Pasos. La línea entre ellos se rellena con una animación al avanzar.
         let current = self.page;
+        let index = STEPS.iter().position(|(p, _)| *p == current).unwrap_or(0) as f32;
+        let fill = ui.ctx().animate_value_with_time(ui.make_persistent_id("steps"), index, 0.6);
+        let mut idx = 0usize;
         let failed = self.page == Page::Done && self.progress.lock().unwrap().result.as_ref().is_some_and(|r| r.is_err());
         let mut prev: Option<Pos2> = None;
         for (page, step) in STEPS {
@@ -685,17 +976,28 @@ impl Setup {
             let c = pos2(row.left() + 13.0, row.center().y);
             let p = ui.painter();
             if let Some(pc) = prev {
-                let color = if page <= current { ACCENT.gamma_multiply(0.7) } else { BORDER_STRONG };
-                p.line_segment([pos2(pc.x, pc.y + 14.0), pos2(c.x, c.y - 14.0)], Stroke::new(2.0, color));
+                let (a, b) = (pos2(pc.x, pc.y + 14.0), pos2(c.x, c.y - 14.0));
+                p.line_segment([a, b], Stroke::new(2.0, BORDER_STRONG));
+                let k = (fill - (idx as f32 - 1.0)).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    let end = a + (b - a) * k;
+                    p.line_segment([a, end], Stroke::new(5.0, ACCENT.gamma_multiply(0.12)));
+                    p.line_segment([a, end], Stroke::new(2.0, ACCENT));
+                }
             }
+            idx += 1;
             let (text_color, font) = if page == current { (TEXT, semibold(14.5)) } else if page < current { (TEXT_2, medium(14.0)) } else { (TEXT_3, medium(14.0)) };
             if page < current || (page == Page::Done && current == Page::Done && !failed) {
                 p.circle_filled(c, 12.0, ACCENT);
                 p.text(c, Align2::CENTER_CENTER, icons::CHECK, icon(13.0), BG);
             } else if page == current {
                 let color = if failed { DANGER } else { ACCENT };
-                let pulse = (ui.input(|i| i.time) as f32 * 2.4).sin() * 0.5 + 0.5;
+                let t = ui.input(|i| i.time) as f32;
+                let pulse = (t * 2.4).sin() * 0.5 + 0.5;
                 p.circle_filled(c, 12.0 + 4.0 * pulse, color.gamma_multiply(0.10));
+                // Onda que sale del paso actual.
+                let ph = (t * 0.7).fract();
+                p.circle_stroke(c, 11.0 + 14.0 * ph, Stroke::new(1.2, color.gamma_multiply(0.5 * (1.0 - ph).powi(2))));
                 p.circle_stroke(c, 11.0, Stroke::new(2.0, color));
                 p.circle_filled(c, 4.5, color);
             } else {
@@ -709,17 +1011,22 @@ impl Setup {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new(icons::SEAL).font(icon(14.0)).color(ACCENT));
-                ui.label(RichText::new(tr!("Firmado por kilorito", "Signed by kilorito")).font(medium(12.0)).color(TEXT_3));
+                ui.label(RichText::new(icons::SEAL).font(icon(14.0)).color(TEXT_2));
+                ui.label(RichText::new(tr!("Firmado por kilorito", "Signed by kilorito")).font(mono(11.5)).color(TEXT_3));
             });
             ui.add_space(14.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
             let t = ui.input(|i| i.time) as f32;
+            let hover_x = resp.hover_pos().map(|p| p.x);
+            let boost = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.3);
             for (i, (_, _, color)) in CHANNELS.iter().enumerate() {
-                // Barras que "suenan" suavemente, como un vúmetro.
-                let h = 14.0 + 26.0 * (0.5 + 0.5 * (t * (1.3 + i as f32 * 0.37) + i as f32 * 1.7).sin()).powf(1.5);
+                // Barras que "suenan" como un vúmetro; con el ratón encima suben las más cercanas.
                 let x = rect.left() + i as f32 * 22.0;
+                let near = hover_x.map_or(0.0, |hx| (-((hx - x - 7.0) / 30.0).powi(2)).exp());
+                let speed = 1.0 + boost * 1.4;
+                let h = 12.0 + (24.0 + 14.0 * near * boost) * (0.5 + 0.5 * (t * speed * (1.3 + i as f32 * 0.37) + i as f32 * 1.7).sin()).powf(1.5);
                 let bar = Rect::from_min_max(pos2(x, rect.bottom() - h), pos2(x + 14.0, rect.bottom()));
+                ui.painter().rect_filled(bar.expand(3.0), CornerRadius::same(6), color.gamma_multiply(0.10 + 0.10 * boost));
                 ui.painter().rect_filled(bar, CornerRadius::same(4), *color);
             }
         });
@@ -750,30 +1057,34 @@ impl Setup {
     // ----- Páginas ---------------------------------------------------------------------------
 
     fn welcome(&mut self, ui: &mut Ui) {
-        pill(ui, &trf!("v{VERSION} · Windows 10 y 11", "v{VERSION} · Windows 10 and 11"), ACCENT);
+        let since = self.page_since;
+        reveal(ui, stagger(since, 0), |ui| pill(ui, &trf!("v{VERSION} · Windows 10 y 11", "v{VERSION} · Windows 10 and 11"), ACCENT));
         ui.add_space(6.0);
         let title = if self.upgrade { tr!("Actualizar Rust Sonar", "Update Rust Sonar") } else { tr!("Bienvenido a Rust Sonar", "Welcome to Rust Sonar") };
-        ui.label(RichText::new(title).font(semibold(30.0)).color(TEXT));
+        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(title).font(semibold(30.0)).color(TEXT)));
         let text = if self.upgrade {
             tr!("Ya tienes Rust Sonar instalado. Se actualizará a esta versión conservando tu configuración, tus presets y tus dispositivos.", "Rust Sonar is already installed. It will be updated to this version, keeping your settings, presets and devices.")
         } else {
             tr!("Mezcla el juego, el chat, la música y tu micro por separado, con ecualizador, ChatMix y limpieza de voz con IA. Todo en tu PC, sin cuentas.", "Mix your game, chat, music and mic separately, with EQ, ChatMix and AI voice cleanup. All on your PC, no accounts.")
         };
-        ui.label(RichText::new(text).font(regular(14.5)).color(TEXT_2));
+        reveal(ui, stagger(since, 2), |ui| ui.label(RichText::new(text).font(regular(14.5)).color(TEXT_2)));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            for (name, ic, color) in CHANNELS {
-                channel_chip(ui, ic, label(name), color);
+            for (i, (name, ic, color)) in CHANNELS.into_iter().enumerate() {
+                reveal(ui, stagger(since, 3 + i), |ui| channel_chip(ui, ic, label(name), color));
             }
         });
         ui.add_space(14.0);
-        for (ic, title, sub) in [
+        for (i, (ic, title, sub)) in [
             (icons::SLIDERS, tr!("Cada app en su canal", "Every app on its own channel"), tr!("Windows enruta solo cada programa al canal que elijas, y lo recuerda.", "Windows routes each program to the channel you pick, and remembers it.")),
             (icons::SPARKLE, tr!("Micrófono con IA", "AI microphone"), tr!("Quita el ruido del teclado y los ventiladores antes de que llegue a Discord.", "Removes keyboard and fan noise before it reaches Discord.")),
             (icons::EQUALIZER, tr!("Ecualizador y audio espacial", "Equalizer and spatial audio"), tr!("Presets, curva en vivo y sonido 7.1 alrededor de tu cabeza.", "Presets, a live curve and 7.1 sound around your head.")),
-        ] {
-            feature_row(ui, ic, title, sub);
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            reveal(ui, stagger(since, 8 + i), |ui| feature_row(ui, ic, title, sub));
         }
 
         footer(ui, |ui| {
@@ -787,12 +1098,13 @@ impl Setup {
     }
 
     fn options(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new(tr!("Elige cómo instalarlo", "Choose how to install it")).font(semibold(26.0)).color(TEXT));
-        ui.label(RichText::new(tr!("Puedes cambiar todo esto más tarde desde Ajustes.", "You can change all of this later in Settings.")).font(regular(13.5)).color(TEXT_2));
+        let since = self.page_since;
+        reveal(ui, stagger(since, 0), |ui| ui.label(RichText::new(tr!("Elige cómo instalarlo", "Choose how to install it")).font(semibold(26.0)).color(TEXT)));
+        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(tr!("Puedes cambiar todo esto más tarde desde Ajustes.", "You can change all of this later in Settings.")).font(regular(13.5)).color(TEXT_2)));
         ui.add_space(2.0);
 
         let missing = self.missing_drivers().len();
-        card(ui, |ui| {
+        reveal(ui, stagger(since, 2), |ui| card(ui, |ui| {
             ui.horizontal(|ui| {
                 badge(ui, icons::PLUGS, ACCENT);
                 ui.vertical(|ui| {
@@ -831,19 +1143,19 @@ impl Setup {
                     ui.label(RichText::new(tr!("Voicemeeter abrirá su propia ventana: pulsa «Install».", "Voicemeeter opens its own window: press “Install”.")).font(regular(12.0)).color(TEXT_2));
                 });
             }
-        });
+        }));
         ui.add_space(4.0);
-        card(ui, |ui| {
+        reveal(ui, stagger(since, 3), |ui| card(ui, |ui| {
             toggle_row(ui, icons::POWER, tr!("Iniciar con Windows", "Start with Windows"), tr!("Arranca en la bandeja, sin abrir la ventana", "Starts in the tray, without opening the window"), &mut self.autostart);
             ui.add_space(6.0);
             toggle_row(ui, icons::DESKTOP, tr!("Acceso directo en el escritorio", "Desktop shortcut"), tr!("Además del menú Inicio", "In addition to the Start menu"), &mut self.desktop);
-        });
+        }));
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        reveal(ui, stagger(since, 4), |ui| ui.horizontal(|ui| {
             ui.label(RichText::new(icons::FOLDER).font(icon(17.0)).color(TEXT_2));
             ui.label(RichText::new(tr!("Carpeta", "Folder")).font(medium(13.5)).color(TEXT_2));
             ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(ui.available_width()).margin(vec2(10.0, 7.0)).font(regular(13.5)));
-        });
+        }));
         // Si se borra la carpeta, al salir del campo vuelve la de siempre (si no, «Instalar» se queda
         // desactivado sin que se vea por qué).
         if self.dir.trim().is_empty() && !ui.ctx().memory(|m| m.focused().is_some()) {
@@ -879,14 +1191,18 @@ impl Setup {
         progress_bar(ui, self.shown);
         ui.add_space(14.0);
 
-        for item in &items {
-            ui.horizontal(|ui| {
+        let since = self.page_since;
+        for (n, item) in items.iter().enumerate() {
+            reveal(ui, stagger(since, 2 + n), |ui| ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
                 let (r, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
                 match item.state {
                     ItemState::Done => {
-                        ui.painter().circle_filled(r.center(), 10.0, ACCENT);
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, icons::CHECK, icon(12.0), BG);
+                        // Aparece con un pequeño rebote.
+                        let t = ui.ctx().animate_bool_with_time(ui.make_persistent_id(("done", n)), true, 0.35);
+                        let pop = 1.0 + 0.35 * (t * std::f32::consts::PI).sin();
+                        ui.painter().circle_filled(r.center(), 10.0 * t * pop + 4.0 * (1.0 - t), ACCENT.gamma_multiply(0.15 + 0.85 * t));
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, icons::CHECK, icon(12.0 * t.max(0.3)), BG);
                     }
                     ItemState::Running => {
                         // Arco que gira.
@@ -908,9 +1224,9 @@ impl Setup {
                 };
                 ui.label(RichText::new(&item.label).font(medium(14.0)).color(color));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(&item.detail).font(regular(12.5)).color(TEXT_3));
+                    ui.label(RichText::new(&item.detail).font(mono(11.5)).color(TEXT_3));
                 });
-            });
+            }));
         }
 
         if current.as_ref().is_some_and(|c| c.setup.is_some() && !c.downloading) {
@@ -927,8 +1243,29 @@ impl Setup {
         let pop = 1.0 + 0.12 * (t * std::f32::consts::PI).sin() * (1.0 - t);
         let ease = 1.0 - (1.0 - t).powi(3);
 
-        let (rect, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::click());
         let c = rect.center();
+        let time = ui.input(|i| i.time);
+        if matches!(result, Some(Ok(_))) {
+            // Al llegar: confeti con los colores de los canales y una onda de sonar. Clic = otra vez.
+            if !self.fx.burst_done && t > 0.25 {
+                self.fx.burst_done = true;
+                self.fx.burst(c, time, 90, 560.0);
+                self.fx.ping(c, time, ACCENT, 1.3);
+            }
+            if resp.clicked() {
+                self.fx.burst(c, time, 50, 480.0);
+                self.fx.ping(c, time, ACCENT, 1.0);
+            }
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            // Anillos que laten alrededor del check.
+            for k in 0..2 {
+                let ph = ((time as f32) * 0.6 + k as f32 * 0.5).fract();
+                ui.painter().circle_stroke(c, 30.0 + 30.0 * ph, Stroke::new(1.5, ACCENT.gamma_multiply(0.35 * (1.0 - ph).powi(2) * ease)));
+            }
+        }
         match &result {
             Some(Ok(_)) => {
                 ui.painter().circle_filled(c, 40.0 * ease * pop, ACCENT.gamma_multiply(0.14));
@@ -985,6 +1322,7 @@ impl Setup {
                 ui.label(RichText::new(msg).font(regular(14.5)).color(TEXT_2));
                 footer(ui, |ui| {
                     if primary_button(ui, Some(icons::RETRY), tr!("Volver a intentarlo", "Try again")).clicked() {
+                        self.fx.burst_done = false;
                         self.drivers = detect_drivers();
                         self.go(Page::Options);
                     }
@@ -1004,14 +1342,30 @@ impl Setup {
 // Componentes
 // ---------------------------------------------------------------------------------------------
 
-/// Logo: anillo turquesa con disco tenue y tres barras.
-fn paint_logo(p: &egui::Painter, c: Pos2, r: f32) {
-    let w = r * 0.09;
-    p.circle_filled(c, r, ACCENT.gamma_multiply(0.14));
-    p.circle_stroke(c, r - w * 0.8, Stroke::new(w * 1.6, ACCENT));
-    for (bx, h) in [(-0.36, 0.33), (0.0, 0.58), (0.36, 0.42)] {
-        let x = c.x + bx * r;
-        p.rect_filled(Rect::from_min_max(pos2(x - w, c.y - h * r), pos2(x + w, c.y + h * r)), CornerRadius::same(w as u8), ACCENT);
+/// Logo (anillo con tres barras, en blanco) que «suena»: las barras se mueven como un vúmetro y del
+/// anillo salen ondas de sonar. `energy` (0..1, al pasar el ratón) lo anima más y le da brillo.
+fn paint_logo(p: &egui::Painter, c: Pos2, r: f32, t: f32, energy: f32) {
+    use logo_shape::{LOGO_BARS, LOGO_HW, LOGO_RING};
+    let k = r / LOGO_RING;
+    for n in 0..2 {
+        let ph = (t * (0.45 + 0.35 * energy) + n as f32 * 0.5).fract();
+        let alpha = (1.0 - ph).powi(2) * (0.25 + 0.35 * energy);
+        p.circle_stroke(c, r * (1.0 + ph * 1.25), Stroke::new(1.4, Color32::WHITE.gamma_multiply(alpha)));
+    }
+    for (rad, a) in [(r * 1.5, 0.03), (r * 1.25, 0.05)] {
+        p.circle_filled(c, rad, Color32::WHITE.gamma_multiply(a * energy));
+    }
+    let w = 2.0 * LOGO_HW * k;
+    p.circle_stroke(c, r, Stroke::new(w, TEXT));
+    for (i, (x, h)) in LOGO_BARS.into_iter().enumerate() {
+        let fi = i as f32;
+        let wobble = 0.78 + 0.32 * (t * (2.1 + fi * 0.7) * (1.0 + 1.2 * energy) + fi * 1.9).sin();
+        let half = h * k * wobble;
+        let x = c.x + x * k;
+        let (top, bottom) = (pos2(x, c.y - half), pos2(x, c.y + half));
+        p.line_segment([top, bottom], Stroke::new(w, TEXT));
+        p.circle_filled(top, w / 2.0, TEXT);
+        p.circle_filled(bottom, w / 2.0, TEXT);
     }
 }
 
@@ -1026,27 +1380,41 @@ fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Botón: sube el brillo al pasar el ratón (con un destello que lo cruza si es el principal) y se
+/// hunde un poco al pulsarlo.
 fn button(ui: &mut Ui, ic: Option<&str>, label: &str, primary: bool, enabled: bool) -> egui::Response {
     let font = semibold(14.0);
     let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), TEXT).size().x;
     let w = text_w + 40.0 + if ic.is_some() { 24.0 } else { 0.0 };
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 42.0), sense);
+    let (full, resp) = ui.allocate_exact_size(vec2(w, 42.0), sense);
     let hovered = resp.hovered() && enabled;
-    let lift = ui.ctx().animate_bool(resp.id.with("hover"), hovered);
+    let lift = ui.ctx().animate_bool_with_time(resp.id.with("hover"), hovered, 0.22);
+    let press = ui.ctx().animate_bool_with_time(resp.id.with("press"), resp.is_pointer_button_down_on() && enabled, 0.08);
+    let rect = full.shrink(1.5 * press).translate(vec2(0.0, -1.5 * lift + 1.0 * press));
     let p = ui.painter();
     let (fill, fg, stroke) = if primary {
-        let fill = if enabled { lerp(ACCENT, Color32::WHITE, 0.12 * lift) } else { SURFACE_3 };
+        let fill = if enabled { lerp(ACCENT, Color32::WHITE, lift) } else { SURFACE_3 };
         (fill, if enabled { BG } else { TEXT_3 }, Stroke::NONE)
     } else {
-        (lerp(SURFACE_2, SURFACE_3, lift), TEXT, Stroke::new(1.0, BORDER_STRONG))
+        (lerp(SURFACE_2, SURFACE_3, lift), TEXT, Stroke::new(1.0, lerp(BORDER_STRONG, rgb(0x4a, 0x4a, 0x4a), lift)))
     };
     if primary && enabled {
-        p.rect_filled(rect.expand(3.0 + 2.0 * lift), CornerRadius::same(14), ACCENT.gamma_multiply(0.10 + 0.08 * lift));
+        for (grow, a) in [(10.0, 0.03), (6.0, 0.05), (3.0, 0.07)] {
+            p.rect_filled(rect.expand(grow * (0.6 + 0.4 * lift)), CornerRadius::same((11.0 + grow) as u8), Color32::WHITE.gamma_multiply(a * (0.5 + lift)));
+        }
     }
+    p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(11), Color32::from_black_alpha((90.0 * (1.0 - press)) as u8));
     p.rect_filled(rect, CornerRadius::same(11), fill);
     if stroke != Stroke::NONE {
         p.rect_stroke(rect, CornerRadius::same(11), stroke, StrokeKind::Inside);
+        p.line_segment([pos2(rect.left() + 11.0, rect.top() + 0.5), pos2(rect.right() - 11.0, rect.top() + 0.5)], Stroke::new(1.0, HIGHLIGHT));
+    }
+    // Destello diagonal que cruza el botón principal al entrar el ratón.
+    if primary && enabled && lift > 0.0 && lift < 1.0 {
+        let x = rect.left() - 30.0 + (rect.width() + 60.0) * lift;
+        let band = [pos2(x - 10.0, rect.bottom()), pos2(x + 8.0, rect.top()), pos2(x + 26.0, rect.top()), pos2(x + 8.0, rect.bottom())];
+        p.with_clip_rect(rect.shrink(1.0)).add(Shape::convex_polygon(band.to_vec(), Color32::from_white_alpha((90.0 * (lift * std::f32::consts::PI).sin()) as u8), Stroke::NONE));
     }
     // El icono va después del texto si es una flecha a la derecha, antes en el resto.
     let after = ic == Some(icons::ARROW_RIGHT);
@@ -1057,7 +1425,9 @@ fn button(ui: &mut Ui, ic: Option<&str>, label: &str, primary: bool, enabled: bo
     }
     p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, font, fg);
     if let (Some(ic), true) = (ic, after) {
-        p.text(pos2(x + text_w + 14.0 + 3.0 * lift, rect.center().y), Align2::CENTER_CENTER, ic, icon(16.0), fg);
+        // La flecha empuja hacia delante, con un vaivén mientras el ratón está encima.
+        let nudge = 3.0 * lift + 2.0 * lift * ((ui.input(|i| i.time) as f32 * 6.0).sin() * 0.5 + 0.5);
+        p.text(pos2(x + text_w + 14.0 + nudge, rect.center().y), Align2::CENTER_CENTER, ic, icon(16.0), fg);
     }
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1078,26 +1448,35 @@ fn secondary_button(ui: &mut Ui, ic: Option<&str>, label: &str) -> egui::Respons
 fn window_button(ui: &mut Ui, rect: Rect, ic: &str, close: bool, enabled: bool) -> egui::Response {
     let resp = ui.interact(rect, ui.scope_id().with(ic), if enabled { Sense::click() } else { Sense::hover() });
     let hovered = resp.hovered() && enabled;
-    if hovered {
+    let h = ui.ctx().animate_bool_with_time(resp.id, hovered, 0.15);
+    if h > 0.0 {
         let fill = if close { rgb(0xc4, 0x2b, 0x1c) } else { SURFACE_3 };
-        ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, fill.gamma_multiply(h));
     }
     let color = if !enabled { BORDER_STRONG } else if hovered && close { Color32::WHITE } else if hovered { TEXT } else { TEXT_2 };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic, icon(14.0), color);
     resp
 }
 
+/// Interruptor: el tirador se estira al moverse (como si se deslizara) y el carril brilla encendido.
 fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let t = ui.ctx().animate_bool(resp.id, *on);
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.22);
+    let ease = t * t * (3.0 - 2.0 * t);
+    let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.15);
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(12), lerp(SURFACE_3, ACCENT, t));
-    let x = rect.left() + 12.0 + t * (rect.width() - 24.0);
-    p.circle_filled(pos2(x, rect.center().y), 8.5, if *on { BG } else { TEXT_2 });
+    if ease > 0.0 {
+        p.rect_filled(rect.expand(3.0), CornerRadius::same(15), Color32::WHITE.gamma_multiply(0.06 * ease));
+    }
+    p.rect_filled(rect, CornerRadius::same(12), lerp(lerp(SURFACE_3, rgb(0x33, 0x33, 0x33), hov), ACCENT, ease));
+    let stretch = 7.0 * (t * std::f32::consts::PI).sin();
+    let x = rect.left() + 12.0 + ease * (rect.width() - 24.0);
+    let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(17.0 + stretch + 1.5 * hov, 17.0 + 1.5 * hov));
+    p.rect_filled(knob, CornerRadius::same(9), if *on { BG } else { lerp(TEXT_2, TEXT, hov) });
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -1118,16 +1497,32 @@ fn toggle_row(ui: &mut Ui, ic: &str, title: &str, sub: &str, on: &mut bool) {
     });
 }
 
+/// Tarjeta: superficie con borde y brillo arriba. Con el ratón encima se enciende un foco suave
+/// donde está el cursor (por detrás del contenido) y el borde se aclara.
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
+    let mut glow_idx = None;
+    let resp = egui::Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::symmetric(16, 14))
         .show(ui, |ui| {
+            glow_idx = Some(ui.painter().add(Shape::Noop));
             ui.set_width(ui.available_width());
             add(ui);
         });
+    let r = resp.response.rect;
+    let pointer = ui.ctx().pointer_hover_pos();
+    let inside = pointer.is_some_and(|p| r.contains(p));
+    let h = ui.ctx().animate_bool_with_time(resp.response.id.with("glow"), inside, 0.25);
+    let p = ui.painter();
+    if let (Some(idx), Some(pt), true) = (glow_idx, pointer, h > 0.0) {
+        let pt = pos2(pt.x.clamp(r.left(), r.right()), pt.y.clamp(r.top(), r.bottom()));
+        let circles: Vec<Shape> = (0..12).map(|k| Shape::circle_filled(pt, 14.0 + 200.0 * (1.0 - k as f32 / 12.0), Color32::from_white_alpha((2.0 * h) as u8))).collect();
+        p.with_clip_rect(r.shrink(1.0)).set(idx, Shape::Vec(circles));
+    }
+    p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0, BORDER_STRONG.gamma_multiply(h)), StrokeKind::Inside);
+    p.line_segment([pos2(r.left() + 16.0, r.top() + 0.5), pos2(r.right() - 16.0, r.top() + 0.5)], Stroke::new(1.0, HIGHLIGHT));
 }
 
 fn badge(ui: &mut Ui, ic: &str, color: Color32) {
@@ -1145,18 +1540,29 @@ fn pill(ui: &mut Ui, text: &str, color: Color32) {
     p.galley(pos2(rect.left() + 19.0, rect.center().y - galley.size().y / 2.0), galley, color);
 }
 
+/// Chip de canal: al pasar el ratón sube, se ilumina y su icono «late».
 fn channel_chip(ui: &mut Ui, ic: &str, name: &str, color: Color32) {
     let galley = ui.painter().layout_no_wrap(name.to_owned(), semibold(13.0), color);
-    let (rect, _) = ui.allocate_exact_size(vec2(galley.size().x + 44.0, 32.0), Sense::hover());
+    let (full, resp) = ui.allocate_exact_size(vec2(galley.size().x + 44.0, 32.0), Sense::hover());
+    let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.2);
+    let rect = full.translate(vec2(0.0, -3.0 * h));
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(10), color.gamma_multiply(0.12));
-    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, color.gamma_multiply(0.35)), StrokeKind::Inside);
-    p.text(pos2(rect.left() + 18.0, rect.center().y), Align2::CENTER_CENTER, ic, icon(15.0), color);
+    if h > 0.0 {
+        for (grow, a) in [(8.0, 0.04), (4.0, 0.07)] {
+            p.rect_filled(rect.expand(grow), CornerRadius::same(10 + grow as u8), color.gamma_multiply(a * h));
+        }
+    }
+    p.rect_filled(rect, CornerRadius::same(10), color.gamma_multiply(0.12 + 0.10 * h));
+    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, color.gamma_multiply(0.35 + 0.4 * h)), StrokeKind::Inside);
+    let beat = 1.0 + 0.18 * h * ((ui.input(|i| i.time) as f32 * 9.0).sin() * 0.5 + 0.5);
+    p.text(pos2(rect.left() + 18.0, rect.center().y), Align2::CENTER_CENTER, ic, icon(15.0 * beat), color);
     p.galley(pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0), galley, color);
 }
 
+/// Fila de característica: con el ratón encima se resalta la fila y el icono gira hacia el cursor.
 fn feature_row(ui: &mut Ui, ic: &str, title: &str, sub: &str) {
-    ui.horizontal(|ui| {
+    let bg = ui.painter().add(Shape::Noop);
+    let resp = ui.horizontal(|ui| {
         badge(ui, ic, ACCENT);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1164,6 +1570,13 @@ fn feature_row(ui: &mut Ui, ic: &str, title: &str, sub: &str) {
             ui.label(RichText::new(sub).font(regular(12.5)).color(TEXT_3));
         });
     });
+    let r = resp.response.rect.expand2(vec2(10.0, 5.0));
+    let r = Rect::from_min_max(r.min, pos2(r.left() + ui.available_width().max(r.width()) + 10.0, r.max.y));
+    let inside = ui.ctx().pointer_hover_pos().is_some_and(|p| r.contains(p));
+    let h = ui.ctx().animate_bool_with_time(resp.response.id.with("row"), inside, 0.2);
+    if h > 0.0 {
+        ui.painter().set(bg, Shape::rect_filled(r, CornerRadius::same(12), SURFACE.gamma_multiply(h)));
+    }
     ui.add_space(2.0);
 }
 
@@ -1183,7 +1596,7 @@ fn notice(ui: &mut Ui, ic: &str, color: Color32, text: &str) {
         });
 }
 
-/// Barra de progreso con degradado y un brillo que la recorre.
+/// Barra de progreso con los colores de los canales, resplandor y un brillo que la recorre.
 fn progress_bar(ui: &mut Ui, frac: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
     let bar = Rect::from_min_size(pos2(rect.left(), rect.top() + 4.0), vec2(rect.width() - 56.0, 10.0));
@@ -1191,17 +1604,46 @@ fn progress_bar(ui: &mut Ui, frac: f32) {
     p.rect_filled(bar, CornerRadius::same(5), SURFACE_3);
     let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
     if fill.width() > 1.0 {
-        p.rect_filled(fill, CornerRadius::same(5), ACCENT);
+        let t = ui.input(|i| i.time) as f32;
+        // Degradado por los colores de los canales a lo largo de toda la barra.
+        let color_at = |x: f32| {
+            let u = ((x - bar.left()) / bar.width()).clamp(0.0, 1.0) * (CHANNELS.len() - 1) as f32;
+            let i = (u as usize).min(CHANNELS.len() - 2);
+            lerp(CHANNELS[i].2, CHANNELS[i + 1].2, u - i as f32)
+        };
+        for (grow, a) in [(7.0, 0.05), (3.5, 0.10)] {
+            p.rect_filled(fill.expand(grow), CornerRadius::same((5.0 + grow) as u8), color_at(fill.right()).gamma_multiply(a));
+        }
+        let mut mesh = egui::Mesh::default();
+        let steps = 24;
+        for k in 0..=steps {
+            let x = fill.left() + fill.width() * k as f32 / steps as f32;
+            let c = color_at(x);
+            mesh.colored_vertex(pos2(x, fill.top()), c);
+            mesh.colored_vertex(pos2(x, fill.bottom()), c);
+            if k > 0 {
+                let i = (k * 2) as u32;
+                mesh.add_triangle(i - 2, i - 1, i);
+                mesh.add_triangle(i - 1, i, i + 1);
+            }
+        }
+        p.with_clip_rect(fill.expand2(vec2(0.0, 1.0))).add(mesh);
+        // Puntas redondeadas.
+        p.circle_filled(pos2(fill.left() + 5.0, fill.center().y), 5.0, color_at(fill.left()));
         // Brillo móvil.
-        let t = (ui.input(|i| i.time) as f32 * 0.6).fract();
-        let x = fill.left() + (fill.width() + 80.0) * t - 40.0;
+        let x = fill.left() + (fill.width() + 80.0) * (t * 0.6).fract() - 40.0;
         let shine = Rect::from_center_size(pos2(x, fill.center().y), vec2(60.0, fill.height())).intersect(fill);
         if shine.width() > 0.0 {
-            p.rect_filled(shine, CornerRadius::same(5), Color32::from_white_alpha(40));
+            p.rect_filled(shine, CornerRadius::same(5), Color32::from_white_alpha(50));
         }
-        p.circle_filled(pos2(fill.right(), fill.center().y), 9.0, ACCENT.gamma_multiply(0.18));
+        // Cabeza que late, como un pulso de sonar.
+        let head = pos2(fill.right(), fill.center().y);
+        let ph = (t * 1.2).fract();
+        p.circle_stroke(head, 6.0 + 12.0 * ph, Stroke::new(1.2, color_at(fill.right()).gamma_multiply(0.6 * (1.0 - ph))));
+        p.circle_filled(head, 6.0, color_at(fill.right()));
+        p.circle_filled(head, 2.5, Color32::WHITE);
     }
-    p.text(pos2(rect.right(), bar.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", frac * 100.0), semibold(15.0), TEXT);
+    p.text(pos2(rect.right(), bar.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", frac * 100.0), mono(15.0), TEXT);
 }
 
 fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -1212,25 +1654,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 /// Icono de la ventana (el mismo dibujo que el de la app).
 fn window_icon() -> egui::IconData {
     const N: usize = 64;
-    let mut rgba = vec![0u8; N * N * 4];
-    let c = (N as f32 - 1.0) / 2.0;
-    let bars = [(-11.0f32, 10.0f32), (0.0, 18.0), (11.0, 13.0)];
-    for y in 0..N {
-        for x in 0..N {
-            let (dx, dy) = (x as f32 - c, y as f32 - c);
-            let d = (dx * dx + dy * dy).sqrt();
-            let ring = (1.0 - ((d - 28.5).abs() - 2.5).clamp(0.0, 1.0)).max(0.0);
-            let disc = (31.5 - d).clamp(0.0, 1.0) * 0.18;
-            let bar = bars
-                .iter()
-                .map(|&(bx, h)| (1.0 - ((dx - bx).abs() - 2.5).clamp(0.0, 1.0)) * (1.0 - (dy.abs() - h).clamp(0.0, 1.0)))
-                .fold(0.0f32, f32::max);
-            let i = (y * N + x) * 4;
-            rgba[i..i + 3].copy_from_slice(&[0x2d, 0xd4, 0xbf]);
-            rgba[i + 3] = (ring.max(bar).max(disc) * 255.0) as u8;
-        }
-    }
-    egui::IconData { rgba, width: N as u32, height: N as u32 }
+    egui::IconData { rgba: logo_shape::icon_rgba(N), width: N as u32, height: N as u32 }
 }
 
 fn main() -> eframe::Result {
