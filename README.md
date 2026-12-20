@@ -25,9 +25,9 @@ and do it all with **~5 MB of RAM** in the background.
 
 <br>
 
-<img src="assets/readme/demo.gif" alt="Rust Sonar UI tour: mixer with live meters, channel EQ, AI microphone and setup" width="92%">
+<img src="assets/readme/demo.gif" alt="Rust Sonar in action: four channels with live meters, and turning the Game channel down while the others stay put" width="92%">
 
-<sub><a href="assets/readme/demo.mp4"><img src="assets/readme/icons/play.svg" width="14" height="14" align="top" alt=""> Watch the tour in full quality (MP4)</a></sub>
+<sub><a href="assets/readme/demo.mp4"><img src="assets/readme/icons/play.svg" width="14" height="14" align="top" alt=""> Watch the full video with sound (58 s, MP4): mixer, phone remote, EQ, mic and benchmark</a></sub>
 
 </div>
 
