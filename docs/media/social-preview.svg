@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <!-- GitHub "Social preview" (Settings → General → Social preview). Render to PNG at 1280×640. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#121212"/>
+      <stop offset="1" stop-color="#0a0a0a"/>
+    </linearGradient>
+    <radialGradient id="spot" cx="0.5" cy="0.38" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.1" fill="#ffffff" fill-opacity="0.08"/>
+    </pattern>
+    <filter id="glow" x="-20%" y="-80%" width="140%" height="260%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .t { font-family: Inter, "Segoe UI", system-ui, sans-serif; }
+      .m { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+    </style>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#dots)"/>
+  <rect width="1280" height="640" fill="url(#spot)"/>
+
+  <!-- sonar rings around the logo -->
+  <g transform="translate(640 200)" fill="none" stroke="#ededed">
+    <circle r="150" stroke-opacity="0.10" stroke-width="2"/>
+    <circle r="230" stroke-opacity="0.05" stroke-width="2"/>
+    <circle r="88" stroke-width="15"/>
+    <rect x="-41" y="-30" width="17" height="60" rx="8.5" fill="#ededed" stroke="none"/>
+    <rect x="-8.5" y="-55" width="17" height="110" rx="8.5" fill="#ededed" stroke="none"/>
+    <rect x="24" y="-40" width="17" height="80" rx="8.5" fill="#ededed" stroke="none"/>
+  </g>
+
+  <text class="t" x="640" y="392" font-size="82" font-weight="700" fill="#ededed" text-anchor="middle">Rust Sonar</text>
+  <text class="t" x="640" y="444" font-size="30" fill="#a1a1a1" text-anchor="middle">Per-channel audio mixer for Windows, written in Rust</text>
+  <text class="m" x="640" y="490" font-size="19" fill="#6b6b6b" text-anchor="middle">game · chat · media · aux · AI mic · EQ · spatial audio · phone remote</text>
+
+  <!-- glowing channel waves -->
+  <g filter="url(#glow)" fill="none" stroke-width="3" stroke-linecap="round" opacity="0.7">
+    <path stroke="#34d399" d="M-20 572 C 120 532, 260 532, 400 572 S 680 612, 820 572 S 1100 532, 1300 572"/>
+    <path stroke="#60a5fa" d="M-20 582 C 160 552, 320 552, 480 582 S 800 612, 960 582 S 1180 556, 1300 582"/>
+    <path stroke="#fbbf24" d="M-20 592 C 90 568, 180 568, 290 592 S 510 616, 620 592 S 840 568, 950 592 S 1170 616, 1300 592"/>
+    <path stroke="#a78bfa" d="M-20 602 C 200 582, 380 582, 600 602 S 1000 622, 1300 602"/>
+    <path stroke="#f472b6" d="M-20 612 C 130 598, 240 598, 390 612 S 690 626, 840 612 S 1140 598, 1300 612"/>
+  </g>
+</svg>

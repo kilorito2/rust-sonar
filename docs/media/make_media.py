@@ -23,14 +23,14 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "assets" / "readme"
 FONTS = ROOT / "assets" / "fonts"
 
-BG = (0x0D, 0x0F, 0x13)
-SURFACE = (0x16, 0x1A, 0x21)
-SURFACE_2 = (0x1C, 0x21, 0x2A)
-BORDER = (0x24, 0x2A, 0x34)
-TEXT = (0xE6, 0xE9, 0xEF)
-TEXT_2 = (0x9A, 0xA3, 0xB2)
-TEXT_3 = (0x67, 0x70, 0x80)
-ACCENT = (0x2D, 0xD4, 0xBF)
+BG = (0x0A, 0x0A, 0x0A)
+SURFACE = (0x13, 0x13, 0x13)
+SURFACE_2 = (0x1A, 0x1A, 0x1A)
+BORDER = (0x26, 0x26, 0x26)
+TEXT = (0xED, 0xED, 0xED)
+TEXT_2 = (0xA1, 0xA1, 0xA1)
+TEXT_3 = (0x6B, 0x6B, 0x6B)
+ACCENT = (0xE8, 0xE8, 0xE8)
 GG = (0xF9, 0x73, 0x16)  # neutral orange for the other product (no brand assets are used)
 
 
@@ -76,7 +76,7 @@ def caption(img: Image.Image, text: str) -> Image.Image:
     w = d.textlength(text, font=f)
     x1, y1 = img.width - 40, img.height - 36
     x0, y0 = x1 - w - 44, y1 - 58
-    d.rounded_rectangle((x0, y0, x1, y1), radius=29, fill=(13, 15, 19, 230), outline=ACCENT, width=2)
+    d.rounded_rectangle((x0, y0, x1, y1), radius=29, fill=(10, 10, 10, 230), outline=ACCENT, width=2)
     d.text((x0 + 22, y0 + 11), text, font=f, fill=TEXT)
     return img
 
@@ -181,10 +181,10 @@ def benchmark(tmp: Path) -> None:
             for i, (big, small) in enumerate(stats):
                 sx = 48 + i * (sw + 18)
                 sy = 610 + (1 - k) * 30
-                d.rounded_rectangle((sx, sy, sx + sw, sy + 84), radius=18, fill=(0x2D, 0xD4, 0xBF, int(28 * k)),
-                                    outline=(0x2D, 0xD4, 0xBF, int(160 * k)), width=2)
-                d.text((sx + 22, sy + 6), big, font=font(600, 34), fill=(0x2D, 0xD4, 0xBF, int(255 * k)))
-                d.text((sx + 22, sy + 52), small, font=font(500, 17), fill=(0xE6, 0xE9, 0xEF, int(255 * k)))
+                d.rounded_rectangle((sx, sy, sx + sw, sy + 84), radius=18, fill=(0xE8, 0xE8, 0xE8, int(14 * k)),
+                                    outline=(0xE8, 0xE8, 0xE8, int(90 * k)), width=2)
+                d.text((sx + 22, sy + 6), big, font=font(600, 34), fill=(0xE8, 0xE8, 0xE8, int(255 * k)))
+                d.text((sx + 22, sy + 52), small, font=font(500, 17), fill=(0xA1, 0xA1, 0xA1, int(255 * k)))
         img.save(d_out / f"{n:04d}.png")
     ffmpeg("-framerate", str(FPS), "-i", str(d_out / "%04d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p",
            "-crf", "18", "-movflags", "+faststart", str(OUT / "benchmark.mp4"))

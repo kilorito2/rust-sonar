@@ -103,7 +103,6 @@ export const Logo: React.FC<{size?: number; animate?: boolean}> = ({size = 160, 
   ];
   return (
     <svg width={size} height={size} viewBox="-80 -80 160 160">
-      <circle r="72" fill={C.accent} fillOpacity="0.12" />
       <circle r="64" fill="none" stroke={C.accent} strokeWidth="11" />
       {bars.map((b, i) => {
         const h = b.h * bar(b.p);
