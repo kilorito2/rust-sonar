@@ -1,0 +1,46 @@
+{
+  "fps": 30,
+  "transition": 20,
+  "scenes": [
+    {
+      "id": "intro",
+      "d": 130
+    },
+    {
+      "id": "hook",
+      "d": 125
+    },
+    {
+      "id": "mixer",
+      "d": 185
+    },
+    {
+      "id": "fader",
+      "d": 245
+    },
+    {
+      "id": "remote",
+      "d": 335
+    },
+    {
+      "id": "equalizer",
+      "d": 170
+    },
+    {
+      "id": "microphone",
+      "d": 170
+    },
+    {
+      "id": "setup",
+      "d": 155
+    },
+    {
+      "id": "benchmark",
+      "d": 245
+    },
+    {
+      "id": "outro",
+      "d": 170
+    }
+  ]
+}
