@@ -12,7 +12,8 @@
 Rust Sonar está inspirado en la *idea* de SteelSeries Sonar: canales Juego/Chat/Media/Aux, ChatMix,
 ecualizador paramétrico y micrófono con limpieza de voz por IA. Es una implementación propia desde
 cero, que no contiene ni traduce código de SteelSeries. Toda la interfaz está en **español e
-inglés**: sigue el idioma de Windows y se puede cambiar en *Ajustes → General → Idioma*.
+inglés**: sigue el idioma de Windows y se puede cambiar en *Ajustes → General → Idioma*. Tiene tres temas
+(**Cristal, Oscuro y Claro**), que se eligen en el instalador o en *Ajustes → Apariencia*.
 
 ## <a id="funciones" href="#funciones"><img src="../assets/readme/icons/sparkle.svg" width="26" height="26" align="top" alt=""></a> Funciones
 
@@ -23,9 +24,10 @@ inglés**: sigue el idioma de Windows y se puede cambiar en *Ajustes → General
 | Enrutado real por app | Al mover una app de canal, Windows cambia su salida (`IAudioPolicyConfigFactory`, la misma API que *Volumen de aplicaciones y preferencias de dispositivos*). Al cerrar se deshace. |
 | Volumen integrado con Windows | El volumen de un canal es el de su dispositivo en Windows: las teclas de volumen y el mezclador de Windows mueven el fader, y al revés. |
 | Modo streamer | Una segunda mezcla para tu público: cada canal y el micro tienen dos faders, *personal* (tus auriculares) y *retransmisión*, y la mezcla de retransmisión sale por su propio dispositivo para que la capture OBS. Silenciar un canal para ti no lo quita del directo, y al revés. API: `PATCH /api/streamer` y `PATCH /api/streamer/channels/{canal\|mic}`. |
+| Prioridad de dispositivos | Pon en orden tus salidas y tus micros (*Ajustes → Prioridad de dispositivos*): se usa el primero conectado; si se desenchufa salta al siguiente y, al volver, regresa. Cada canal puede tener además su propia lista (la música por los altavoces y el juego en los auriculares): se elige en las tiras del mezclador, unidas (cambias una y cambian todas) o separadas. API: `GET /api/priority` y `PUT /api/priority/{output\|mic\|canal}`. |
 | Audio espacial | El 5.1/7.1 del dispositivo virtual se coloca alrededor de la cabeza con un modelo de cabeza esférica (Brown y Duda). |
 | Volumen inteligente y refuerzo | Compresor por canal (sube lo flojo, contiene lo fuerte) y hasta ±12 dB. |
-| Micrófono con IA | RNNoise (`nnnoiseless`), puerta por voz, puerta de ruido, EQ, compresor de voz y escucha propia. Solo se procesa mientras alguna app graba. |
+| Micrófono con IA | RNNoise (`nnnoiseless`), puerta por voz, puerta de ruido, EQ, compresor de voz, limitador con anticipación (un grito nunca pasa del nivel que elijas) y escucha propia. Solo se procesa mientras alguna app graba. |
 | Modo sin drivers | Los canales sin dispositivo virtual capturan cada app por separado (WASAPI *process loopback*). |
 | Ecualizador paramétrico | Hasta 16 bandas por canal, presets y favoritos, curva de respuesta interactiva. |
 | Configuraciones de Sonar | Importa y exporta los enlaces de compartir de SteelSeries Sonar. |

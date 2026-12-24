@@ -101,6 +101,10 @@ struct UiState {
     paused: bool,
     idle: bool,
     active_output: Option<String>,
+    #[serde(default)]
+    active_mic: Option<String>,
+    #[serde(default)]
+    channel_output: [Option<String>; 4],
 }
 
 /// Avisa al motor de que la ventana empieza (true) o termina (false) de grabar un atajo. En otro
@@ -116,6 +120,13 @@ pub fn pause_hotkeys(port: u16, paused: bool) {
 pub fn preview_overlay(port: u16) {
     std::thread::spawn(move || {
         let _ = Http::new(port).request("POST", "/api/ui/overlay/preview", None);
+    });
+}
+
+/// Pide al motor que busque ya una versión nueva; la respuesta llega con el resto del estado.
+pub fn check_update(port: u16) {
+    std::thread::spawn(move || {
+        let _ = Http::new(port).request("POST", "/api/ui/update/check", None);
     });
 }
 
@@ -192,6 +203,8 @@ fn run(shared: Arc<Shared>) {
                     *shared.devices.write() = st.devices;
                     *shared.status.write() = st.status;
                     *shared.active_output.write() = st.active_output;
+                    *shared.active_mic.write() = st.active_mic;
+                    *shared.channel_output.write() = st.channel_output;
                     shared.paused.store(st.paused, Ordering::Relaxed);
                     shared.idle.store(st.idle, Ordering::Relaxed);
                     // La configuración del motor se adopta si la ventana no tiene cambios sin mandar

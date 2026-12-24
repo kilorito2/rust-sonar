@@ -43,9 +43,11 @@ and do it all with **~5 MB of RAM** in the background.
 - **Four channels** — Game, Chat, Media, Aux — plus a Master and the mic.
 - **Real per-app routing.** Moving an app to a channel changes its output in Windows itself, the same thing *App volume and device preferences* does.
 - **ChatMix**: one slider to balance game against voice chat.
+- **Lower the game when someone talks** (optional): while anything plays in Chat, Game (and Media, if you want) drops by the amount you pick and comes back when they stop. Only in your headphones, not in the stream mix.
 - **Native volume integration**: each channel *is* a Windows device, so keyboard volume keys and the Windows mixer move the fader, and vice versa.
 - **Automatic app sorting** (Discord → Chat, Spotify → Media…), remembered by executable name.
 - **Streamer mode**: a second mix for your audience. Every channel and the mic get two faders — *personal* (your headphones) and *stream* — and the stream mix goes out through its own device for OBS to capture. Muting a channel for yourself doesn't take it off the stream, and vice versa.
+- **Device priority**: put your outputs and mics in order. The first connected one is used; unplug it and the next one takes over, plug it back in and it returns. Each channel can also have its own output list (music on the speakers, the game on your headphones): pick it right in the mixer strips, linked (change one, change all) or split.
 
 </td>
 <td width="50%" valign="top">
@@ -63,7 +65,7 @@ and do it all with **~5 MB of RAM** in the background.
 
 ### <a id="microphone" href="#microphone"><img src="assets/readme/icons/microphone.svg" width="22" height="22" align="top" alt=""></a> Microphone
 - **AI noise suppression** with RNNoise (pure-Rust `nnnoiseless`), running locally.
-- **Voice-activity gate**, noise gate, EQ, voice compressor and *hear myself*.
+- **Voice-activity gate**, noise gate, EQ, voice compressor, *hear myself* and a **look-ahead limiter** with an adjustable ceiling, so a shout never gets past the level you choose.
 - **Virtual microphone**: Discord, OBS or Teams see the processed mic as a normal input.
 - **On demand**: the mic is only processed while an app is recording, so Windows' *microphone in use* icon stays off otherwise.
 
@@ -76,7 +78,9 @@ and do it all with **~5 MB of RAM** in the background.
 - **On-screen notice** when something is muted or unmuted: a click-through card over windowed and borderless games, with a configurable corner and duration.
 - **One-click setup**: detects the virtual cables, assigns channels, and picks your headphones and mic.
 - **Tidy up Windows devices**: renames the virtual devices to *Rust Sonar - Game / Chat / …* and hides the clutter. It can be undone.
+- **Three themes**: Glass, Dark and Light. Pick one in the installer or in *Settings → Appearance*.
 - **Custom installer**, start with Windows, single instance, clean uninstall.
+- **Update notice**: asks GitHub twice a day whether there's a new release and tells you. It never installs anything by itself, and you can turn it off in Settings.
 - **Local REST API** for Stream Deck, scripts or a web page.
 - **Phone remote** (optional, off by default): faders, meters, ChatMix, mic mute, EQ presets and streamer mode from an Android app over your home WiFi. Pair by QR.
 
@@ -172,7 +176,7 @@ flowchart LR
     S --> VM
     VG & VC & VM --> L --> EQ --> MIX --> H[Your headphones]
 
-    MIC[Your mic] --> RN[RNNoise · gate · EQ<br/>compressor] --> CAB[Virtual cable] --> DM[Discord / OBS<br/>see a clean mic]
+    MIC[Your mic] --> RN[RNNoise · gate · EQ<br/>compressor · limiter] --> CAB[Virtual cable] --> DM[Discord / OBS<br/>see a clean mic]
 ```
 
 1. **Routing.** When you move an app to a channel, Rust Sonar asks Windows to send that app's audio to the channel's virtual device (`IAudioPolicyConfigFactory`).
@@ -269,9 +273,13 @@ PATCH  /api/channels/{game|chat|media|aux}        {"volume":0.5,"muted":false}
 PUT    /api/channels/{ch}/eq                      full EqSettings
 POST   /api/channels/{ch}/eq/preset/{name}
 PATCH  /api/master                                {"volume":0.8}
+PUT    /api/theme                                 {"theme":"glass"}   (glass, dark or light)
 PUT    /api/chatmix                               {"value":-0.3,"enabled":true}
+PATCH  /api/ducking                               {"enabled":true,"amount_db":10,"media":false}
 PUT    /api/apps/{exe}                            {"channel":"chat"}
-PATCH  /api/mic                                   {"muted":true,"noise_suppression":true}
+PATCH  /api/mic                                   {"muted":true,"noise_suppression":true,"limiter":true,"limiter_db":-6}
+GET    /api/priority                              every priority list: what's connected and in use
+PUT    /api/priority/{output|mic|ch}              {"devices":["<id>","<id>"]}   null first = Windows default; [] on a channel = general output
 PATCH  /api/streamer                              {"enabled":true,"volume":0.8,"muted":false,"device":"<id>"}
 PATCH  /api/streamer/channels/{ch|mic}            {"volume":0.5,"muted":true}   what goes to the stream
 POST   /api/import                                {"link":"<Sonar share link>","channel":"game"}
@@ -375,7 +383,8 @@ src/
 │   ├── routing.rs       per-app output, default devices, rename/hide endpoints
 │   ├── fifo.rs          jitter buffer with adaptive resampling
 │   └── mic.rs           microphone chain
-├── dsp/                 biquads, EQ, compressor, gate, reverb, spatial (5.1/7.1 → binaural)
+├── priority.rs          which device of a priority list to use right now
+├── dsp/                 biquads, EQ, compressor, limiter, gate, reverb, spatial (5.1/7.1 → binaural)
 └── ui/                  egui views: mixer, channel, mic, settings, EQ editor, widgets
 installer/               Inno Setup script, custom egui installer, signing scripts
 mobile/                  Flutter companion app (Rust Sonar Remote)
@@ -383,7 +392,7 @@ docs/                    notes, Spanish README, media generator
 ```
 
 ```powershell
-cargo test                                      # unit tests (103 + 17 that need real hardware)
+cargo test                                      # unit tests (159 + 29 that need real hardware)
 cargo test --release -- --ignored --nocapture   # probes against real hardware
 ```
 

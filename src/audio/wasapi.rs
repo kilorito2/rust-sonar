@@ -648,6 +648,8 @@ pub struct RenderStream {
     event: Event,
     buffer_frames: u32,
     channels: usize,
+    /// Esperas seguidas sin que el dispositivo pida nada.
+    stalled: u32,
 }
 
 unsafe impl Send for RenderStream {}
@@ -669,7 +671,7 @@ impl RenderStream {
             }
             let render: IAudioRenderClient = client.GetService()?;
             client.Start()?;
-            Ok(Self { client, render, event, buffer_frames, channels: channels as usize })
+            Ok(Self { client, render, event, buffer_frames, channels: channels as usize, stalled: 0 })
         }
     }
 
@@ -680,8 +682,15 @@ impl RenderStream {
             let padding = self.client.GetCurrentPadding()?;
             let free = self.buffer_frames.saturating_sub(padding);
             if free == 0 {
+                // Lleno y sin consumir nada: algunos drivers se quedan así al volver de suspensión, sin
+                // dar error. A los dos segundos se da por perdido para reabrirlo.
+                self.stalled += 1;
+                if self.stalled > 2000 / timeout_ms.max(1) {
+                    bail!(tr!("el dispositivo ha dejado de responder", "the device stopped responding"));
+                }
                 return Ok(());
             }
+            self.stalled = 0;
             let ptr = self.render.GetBuffer(free)?;
             let out = std::slice::from_raw_parts_mut(ptr as *mut f32, free as usize * self.channels);
             fill(out);
@@ -1144,6 +1153,36 @@ mod tests {
             ep.set(before.0, before.1).unwrap();
             println!("VOL {} -> 100%: {:.5}  50%: {:.5}", d.name, levels[0], levels[1]);
         }
+    }
+    /// Se queda con una salida en exclusiva HOLD_SECS segundos, en silencio: a los demás programas se
+    /// les corta, como si la hubieran desenchufado. `HOLD_DEVICE` = su ID.
+    #[test]
+    #[ignore]
+    fn hold_exclusive() {
+        let _com = ComGuard::init();
+        let id = std::env::var("HOLD_DEVICE").expect("falta HOLD_DEVICE");
+        let secs: u64 = std::env::var("HOLD_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(4);
+        let (dev, name, _) = get_device(Some(&id), eRender).unwrap();
+        unsafe {
+            for (rate, bits) in [(48_000u32, 16u16), (44_100, 16), (48_000, 24), (96_000, 24), (48_000, 32)] {
+                let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).unwrap();
+                let block = 2 * bits / 8;
+                let fmt = WAVEFORMATEX { wFormatTag: 1, nChannels: 2, nSamplesPerSec: rate, nAvgBytesPerSec: rate * block as u32, nBlockAlign: block, wBitsPerSample: bits, cbSize: 0 };
+                if client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, 1_000_000, 0, &fmt, None).is_err() {
+                    continue;
+                }
+                let render: IAudioRenderClient = client.GetService().unwrap();
+                let frames = client.GetBufferSize().unwrap();
+                render.GetBuffer(frames).unwrap();
+                render.ReleaseBuffer(frames, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32).unwrap();
+                client.Start().unwrap();
+                println!("EXCLUSIVA {name} {rate} Hz {bits} bits");
+                std::thread::sleep(Duration::from_secs(secs));
+                client.Stop().unwrap();
+                return;
+            }
+        }
+        panic!("ningún formato exclusivo vale en {name}");
     }
     /// Reproduce un tono en la salida cuyo nombre contenga TONE_DEVICE (vacío = predeterminada)
     /// durante TONE_SECS segundos, por el canal TONE_CH de un flujo de TONE_CHANNELS canales.

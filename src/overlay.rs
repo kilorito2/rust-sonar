@@ -14,7 +14,8 @@
 use crate::config::{HotkeyAction, Hotkeys, MuteTarget, OverlayCorner, Settings};
 use crate::hotkeys;
 use crate::state::Shared;
-use crate::ui::{icons, theme};
+use crate::ui::theme::{self, Theme};
+use crate::ui::icons;
 use eframe::egui::Color32;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -402,19 +403,21 @@ impl Drop for Painted {
 /// Dibuja el aviso de `t` a la escala `scale` (1.0 = 100 %). Con `volume_change`, anuncia el volumen
 /// en vez del silencio.
 fn paint(t: MuteTarget, s: &Settings, scale: f32, volume_change: bool) -> Option<Painted> {
+    // El aviso flota sobre otros programas: con el tema de cristal usa las superficies opacas del oscuro.
+    theme::set(if s.theme == Theme::Light { Theme::Light } else { Theme::Dark });
     let muted = t.is_muted(s);
     let volume = (t.volume(s).clamp(0.0, 1.0) * 100.0).round();
     let (icon, color) = match t {
-        MuteTarget::Mic => (icons::MICROPHONE, theme::MIC),
-        MuteTarget::Master => (icons::HEADPHONES, theme::MASTER),
+        MuteTarget::Mic => (icons::MICROPHONE, theme::pal().mic),
+        MuteTarget::Master => (icons::HEADPHONES, theme::pal().master),
         MuteTarget::Channel(ch) => (theme::channel_icon(ch), theme::channel_color(ch)),
-        MuteTarget::Stream => (icons::BROADCAST, theme::STREAM),
+        MuteTarget::Stream => (icons::BROADCAST, theme::pal().stream),
     };
     let (state_icon, state_color) = match (t, muted) {
-        (MuteTarget::Mic, true) => (icons::MICROPHONE_OFF, theme::DANGER),
-        (MuteTarget::Mic, false) => (icons::MICROPHONE, theme::ACCENT),
-        (_, true) => (icons::SPEAKER_OFF, theme::DANGER),
-        (_, false) => (icons::SPEAKER, theme::ACCENT),
+        (MuteTarget::Mic, true) => (icons::MICROPHONE_OFF, theme::pal().danger),
+        (MuteTarget::Mic, false) => (icons::MICROPHONE, theme::pal().accent),
+        (_, true) => (icons::SPEAKER_OFF, theme::pal().danger),
+        (_, false) => (icons::SPEAKER, theme::pal().accent),
     };
     let title = match (volume_change, muted) {
         (true, _) => tr!("Volumen", "Volume"),
@@ -450,18 +453,18 @@ fn paint(t: MuteTarget, s: &Settings, scale: f32, volume_change: bool) -> Option
 
         // Fondo, borde, franja de color a la izquierda.
         let card = [0.0, 0.0, w as f32, h as f32];
-        let bg = theme::SURFACE;
+        let bg = theme::pal().surface;
         px.fill((bg.r() as u32) << 16 | (bg.g() as u32) << 8 | bg.b() as u32);
         let mut cv = Canvas { px, w, h };
         cv.fill([0.0, 0.0, k(4.0), h as f32], 0.0, color, 1.0);
-        cv.stroke(card, k(12.0), k(1.0), theme::BORDER_STRONG, 1.0);
+        cv.stroke(card, k(12.0), k(1.0), theme::pal().border_strong, 1.0);
 
         // Barra de volumen.
         let bar = [k(64.0), k(62.0), k(64.0 + 196.0), k(68.0)];
-        cv.fill(bar, k(3.0), theme::SURFACE_3, 1.0);
+        cv.fill(bar, k(3.0), theme::pal().surface_3, 1.0);
         let fill_to = bar[0] + (bar[2] - bar[0]) * volume / 100.0;
         if fill_to > bar[0] + 1.0 {
-            cv.fill([bar[0], bar[1], fill_to, bar[3]], k(3.0), if muted { theme::TEXT_3 } else { theme::ACCENT }, 1.0);
+            cv.fill([bar[0], bar[1], fill_to, bar[3]], k(3.0), if muted { theme::pal().text_3 } else { theme::pal().accent }, 1.0);
         }
 
         // Recuadro del estado a la derecha.
@@ -479,9 +482,9 @@ fn paint(t: MuteTarget, s: &Settings, scale: f32, volume_change: bool) -> Option
         let f_state = font(k(20.0), "Phosphor", 400);
         let center = DT_CENTER | DT_VCENTER;
         text(dc, icon, [k(14.0), 0.0, k(58.0), h as f32], f_icon, color, center);
-        text(dc, title, [k(64.0), k(14.0), bx[0] - k(8.0), k(38.0)], f_title, theme::TEXT, DT_LEFT | DT_END_ELLIPSIS);
-        text(dc, t.label(), [k(64.0), k(37.0), bx[0] - k(8.0), k(56.0)], f_sub, theme::TEXT_2, DT_LEFT | DT_END_ELLIPSIS);
-        text(dc, &format!("{volume:.0}"), [bar[2] + k(10.0), k(55.0), bx[0], k(75.0)], f_num, theme::TEXT_3, DT_LEFT | DT_VCENTER);
+        text(dc, title, [k(64.0), k(14.0), bx[0] - k(8.0), k(38.0)], f_title, theme::pal().text, DT_LEFT | DT_END_ELLIPSIS);
+        text(dc, t.label(), [k(64.0), k(37.0), bx[0] - k(8.0), k(56.0)], f_sub, theme::pal().text_2, DT_LEFT | DT_END_ELLIPSIS);
+        text(dc, &format!("{volume:.0}"), [bar[2] + k(10.0), k(55.0), bx[0], k(75.0)], f_num, theme::pal().text_3, DT_LEFT | DT_VCENTER);
         text(dc, state_icon, bx, f_state, state_color, center);
         for f in [f_title, f_sub, f_num, f_icon, f_state] {
             let _ = DeleteObject(f.into());
@@ -551,11 +554,14 @@ mod tests {
         s.channel_mut(Channel::Chat).volume = 0.62;
         s.streamer.volume = 0.45;
         for (name, t, vol) in [
+            ("claro-mic-silenciado", MuteTarget::Mic, false),
+            ("claro-chat-activado", MuteTarget::Channel(Channel::Chat), false),
             ("mic-silenciado", MuteTarget::Mic, false),
             ("todo-activado", MuteTarget::Master, false),
             ("chat-activado", MuteTarget::Channel(Channel::Chat), false),
             ("retransmision-volumen", MuteTarget::Stream, true),
         ] {
+            s.theme = if name.starts_with("claro") { Theme::Light } else { Theme::Glass };
             for scale in [1.0f32, 1.5] {
                 let p = paint(t, &s, scale, vol).expect("dibujar");
                 let px = unsafe { std::slice::from_raw_parts(p.bits, (p.w * p.h) as usize) };

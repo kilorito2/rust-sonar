@@ -1,8 +1,10 @@
 //! Interfaz gráfica (egui/eframe).
 //!
-//! - `theme`: paleta, tipografía (Inter) y estilo de egui.
+//! - `palette`: los temas (cristal, oscuro, claro) y su selector (compartidos con el instalador).
+//! - `theme`: tipografía (Inter) y estilo de egui.
 //! - `icons`: iconos Phosphor.
 //! - `logo_shape`: geometría del logotipo y del icono (compartida con el instalador).
+//! - `glass`: fondo con luces de color y paneles de cristal.
 //! - `widgets`: fader, vúmetros, interruptores, tarjetas… dibujados a mano.
 //! - `eq_editor`: ecualizador con gráfica interactiva.
 //! - `mixer`, `mic`, `settings`: vistas. El mezclador tiene pestañas arriba (Mezcla, un canal cada
@@ -13,12 +15,17 @@
 
 pub mod client;
 mod eq_editor;
+mod glass;
 pub(crate) mod icons;
 pub(crate) mod logo_shape;
 mod mic;
 mod mixer;
+pub(crate) mod palette;
+mod priority;
 mod settings;
 pub(crate) mod theme;
+#[cfg(test)]
+mod tests;
 pub mod uninstall_window;
 pub(crate) mod widgets;
 
@@ -85,6 +92,10 @@ pub(crate) fn remote_capture() -> bool {
     std::env::var("RUST_SONAR_TAB").as_deref() == Ok("remoto")
 }
 
+fn wanted_theme(s: &crate::config::Settings) -> Theme {
+    Theme::forced().unwrap_or(s.theme)
+}
+
 const SIDEBAR_W: f32 = 236.0;
 const TOPBAR_H: f32 = 64.0;
 /// Margen de arriba y abajo de la zona de contenido.
@@ -100,17 +111,25 @@ pub(crate) struct AppDrag {
 
 pub struct SonarApp {
     shared: Arc<Shared>,
+    /// Tema aplicado al estilo de egui.
+    theme: Theme,
     view: View,
     tab: Tab,
     /// Alto visible de la zona de contenido (sin la cabecera): las tiras ajustan sus faders a él
     /// para que todo quepa sin desplazarse, también en pantallas de 768 px.
     content_h: f32,
     meters: HashMap<&'static str, f32>,
+    /// Luces del fondo: cambian poco a poco al color de la pestaña abierta.
+    backdrop: glass::Backdrop,
     eq_state: eq_editor::EqUiState,
     /// Resultado de la última acción lanzada en segundo plano (ok, mensaje).
     action_msg: Arc<Mutex<Option<(bool, String)>>>,
     /// Inicio automático con Windows (se lee del registro al abrir).
     autostart: bool,
+    /// Llevar Ajustes hasta la tarjeta de prioridad (desde un desplegable de dispositivos).
+    show_priority: bool,
+    /// Lo mismo en la pestaña de un canal, hasta su salida propia.
+    show_channel_output: bool,
     /// En Ajustes, ofrecer todos los dispositivos y no solo los virtuales.
     show_all_devices: bool,
     /// Acción cuyo atajo se está grabando (esperando a que se pulse la combinación).
@@ -137,16 +156,21 @@ pub struct SonarApp {
 
 impl SonarApp {
     pub fn new(cc: &eframe::CreationContext<'_>, shared: Arc<Shared>) -> Self {
-        theme::install(&cc.egui_ctx);
+        let theme = wanted_theme(&shared.settings.read());
+        theme::install(&cc.egui_ctx, theme);
         Self {
             shared,
+            theme,
             view: if start_tab().is_none() && matches!(std::env::var("RUST_SONAR_TAB").as_deref(), Ok("ajustes" | "remoto")) { View::Settings } else { View::Mixer },
             tab: start_tab().unwrap_or(Tab::Mix),
             content_h: 600.0,
             meters: HashMap::new(),
+            backdrop: Default::default(),
             eq_state: Default::default(),
             action_msg: Arc::new(Mutex::new(None)),
             autostart: crate::system::autostart_enabled(),
+            show_priority: false,
+            show_channel_output: false,
             show_all_devices: false,
             capturing: None,
             capture_hint: None,
@@ -184,23 +208,51 @@ impl SonarApp {
         self.run_action(move || crate::sonar_import::import_link(&shared, &link, Some(t)));
     }
 
+    /// Hay una versión nueva. Se puede cerrar: no vuelve a salir hasta la siguiente.
+    fn update_banner(&self, ui: &mut Ui, s: &mut crate::config::Settings) {
+        let Some(v) = self.shared.status.read().update.available.clone() else { return };
+        if s.update_dismissed.as_ref() == Some(&v) {
+            return;
+        }
+        egui::Frame::new()
+            .fill(pal().ok.gamma_multiply(0.08))
+            .stroke(Stroke::new(1.0, pal().ok.gamma_multiply(0.35)))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icons::SPARKLE).font(theme::icon(16.0)).color(pal().ok));
+                    ui.label(RichText::new(trf!("Rust Sonar {v} ya está disponible", "Rust Sonar {v} is available")).size(12.5).color(pal().text));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button(ui, icons::CLOSE, tr!("No avisar más de esta versión", "Don't show this version again"), false, pal().accent).clicked() {
+                            s.update_dismissed = Some(v.clone());
+                        }
+                        if widgets::secondary_button(ui, icons::SPARKLE, tr!("Ver y descargar", "See and download"), true).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(crate::updates::page(&v)));
+                        }
+                    });
+                });
+            });
+        ui.add_space(8.0);
+    }
+
     /// Avisos que se ven en todas las vistas: conflicto con otro mezclador y primera configuración.
     fn banners(&mut self, ui: &mut Ui, s: &crate::config::Settings) {
         if let Some(conflict) = self.shared.status.read().conflict.clone() {
             egui::Frame::new()
-                .fill(DANGER.gamma_multiply(0.10))
-                .stroke(Stroke::new(1.0, DANGER.gamma_multiply(0.35)))
+                .fill(pal().danger.gamma_multiply(0.10))
+                .stroke(Stroke::new(1.0, pal().danger.gamma_multiply(0.35)))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(icons::WARNING).font(theme::icon(16.0)).color(DANGER));
+                        ui.label(RichText::new(icons::WARNING).font(theme::icon(16.0)).color(pal().danger));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if widgets::secondary_button(ui, icons::CLOSE, tr!("Cerrar SteelSeries GG", "Close SteelSeries GG"), true).clicked() {
                                 self.run_action(crate::system::close_steelseries);
                             }
                             ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
-                                ui.label(RichText::new(conflict).size(12.5).color(TEXT));
+                                ui.label(RichText::new(conflict).size(12.5).color(pal().text));
                             });
                         });
                     });
@@ -211,7 +263,7 @@ impl SonarApp {
         // Resultado de la última acción (configurar, importar, renombrar…). Clic para quitarlo.
         let last = self.action_msg.lock().clone();
         if let Some((ok, msg)) = last {
-            let (icon, color) = if ok { (icons::CHECK, OK) } else { (icons::WARNING, DANGER) };
+            let (icon, color) = if ok { (icons::CHECK, pal().ok) } else { (icons::WARNING, pal().danger) };
             let before = ui.cursor().top();
             widgets::notice(ui, icon, color, &msg);
             let rect = egui::Rect::from_min_max(pos2(ui.max_rect().left(), before), pos2(ui.max_rect().right(), ui.cursor().top()));
@@ -225,13 +277,13 @@ impl SonarApp {
         let has_virtual = self.shared.devices.read().outputs.iter().any(|d| crate::virtual_devices::is_virtual_cable(&d.name));
         if !configured && has_virtual && self.view != View::Settings {
             egui::Frame::new()
-                .fill(ACCENT.gamma_multiply(0.08))
-                .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.35)))
+                .fill(pal().accent.gamma_multiply(0.08))
+                .stroke(Stroke::new(1.0, pal().accent.gamma_multiply(0.35)))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(icons::MAGIC).font(theme::icon(16.0)).color(ACCENT));
+                        ui.label(RichText::new(icons::MAGIC).font(theme::icon(16.0)).color(pal().accent));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if widgets::primary_button(ui, icons::MAGIC, tr!("Configurar automáticamente", "Set up automatically")).clicked() {
                                 self.run_auto_setup();
@@ -243,7 +295,7 @@ impl SonarApp {
                                          y las apps se enrutarán solas.",
                                     )
                                     .size(12.5)
-                                    .color(TEXT),
+                                    .color(pal().text),
                                 );
                             });
                         });
@@ -298,6 +350,18 @@ impl eframe::App for SonarApp {
 
         let mut s = self.shared.snapshot();
         let before = s.clone();
+        if self.theme != wanted_theme(&s) {
+            self.theme = wanted_theme(&s);
+            theme::apply(ui.ctx(), self.theme);
+            ui.reset_style();
+        }
+
+        let tint = match (self.view, self.tab) {
+            (View::Mixer, Tab::Mix) => glass::Tint::Channels,
+            (View::Mixer, tab) => glass::Tint::One(tab_color(tab)),
+            (View::Settings, _) => glass::Tint::Neutral,
+        };
+        self.backdrop.paint(ui, tint);
 
         let collapsed = s.sidebar_collapsed;
         let side_w = if collapsed { SIDEBAR_COLLAPSED_W } else { SIDEBAR_W };
@@ -305,7 +369,7 @@ impl eframe::App for SonarApp {
         egui::Panel::left("sidebar")
             .exact_size(side_w)
             .resizable(false)
-            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(side_margin).stroke(Stroke::new(1.0, BORDER)))
+            .frame(egui::Frame::new().fill(pal().sidebar).inner_margin(side_margin).stroke(Stroke::new(1.0, pal().border)))
             .show(ui, |ui| self.sidebar(ui, &mut s));
 
         // Márgenes algo más estrechos si la ventana es pequeña (portátiles de 1366×768).
@@ -314,13 +378,14 @@ impl eframe::App for SonarApp {
         egui::Panel::top("topbar")
             .exact_size(TOPBAR_H)
             .resizable(false)
-            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(Margin { left: pad, right: 0, top: 0, bottom: 0 }))
+            .frame(egui::Frame::new().fill(pal().sidebar).inner_margin(Margin { left: pad, right: 0, top: 0, bottom: 0 }))
             .show(ui, |ui| self.top_bar(ui, &mut s));
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             self.content_h = ui.available_height() - 2.0 * CONTENT_PAD_Y;
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(Margin { left: pad, right: pad, top: CONTENT_PAD_Y as i8, bottom: CONTENT_PAD_Y as i8 }).show(ui, |ui| {
+                    self.update_banner(ui, &mut s);
                     self.banners(ui, &s);
                     match self.view {
                         View::Mixer => self.mixer_view(ui, &mut s),
@@ -332,6 +397,9 @@ impl eframe::App for SonarApp {
 
         window_edges(ui.ctx());
 
+        if self.theme != wanted_theme(&s) {
+            ui.ctx().request_repaint();
+        }
         if s != before {
             // Si otro hilo cambió la configuración durante este frame (teclas de volumen, API,
             // configuración automática), gana ese cambio: pisarlo con nuestra copia lo desharía.
@@ -369,20 +437,20 @@ impl SonarApp {
                 widgets::logo(ui, 32.0);
                 // Bloque de alto fijo para que quede centrado con el logo.
                 ui.add_space(2.0);
-                ui.label(RichText::new("Rust Sonar").font(semibold(17.0)).color(TEXT)).on_hover_text(tr!("Mezclador de audio", "Audio mixer"));
+                ui.label(RichText::new("Rust Sonar").font(semibold(17.0)).color(pal().text)).on_hover_text(tr!("Mezclador de audio", "Audio mixer"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_button(ui, icons::SIDEBAR, tr!("Plegar el menú", "Collapse the menu"), false, ACCENT).clicked() {
+                    if widgets::icon_button(ui, icons::SIDEBAR, tr!("Plegar el menú", "Collapse the menu"), false, pal().accent).clicked() {
                         s.sidebar_collapsed = true;
                     }
                 });
             }
         });
         let full = ui.max_rect().expand2(vec2(SIDE_PAD_X, 0.0));
-        ui.painter().hline(full.x_range(), panel_top + TOPBAR_H - 0.5, Stroke::new(1.0, BORDER));
+        ui.painter().hline(full.x_range(), panel_top + TOPBAR_H - 0.5, Stroke::new(1.0, pal().border));
         ui.add_space(20.0);
         if collapsed {
             ui.vertical_centered(|ui| {
-                if widgets::icon_button(ui, icons::SIDEBAR, tr!("Desplegar el menú", "Expand the menu"), false, ACCENT).clicked() {
+                if widgets::icon_button(ui, icons::SIDEBAR, tr!("Desplegar el menú", "Expand the menu"), false, pal().accent).clicked() {
                     s.sidebar_collapsed = false;
                 }
             });
@@ -418,25 +486,25 @@ impl SonarApp {
             ui.vertical_centered(|ui| {
                 let label = if on { tr!("Modo streamer: activado", "Streamer mode: on") } else { tr!("Modo streamer: desactivado", "Streamer mode: off") };
                 if widgets::icon_button(ui, icons::BROADCAST, &format!("{label}
-{tip}"), on, STREAM).clicked() {
+{tip}"), on, pal().stream).clicked() {
                     on = !on;
                 }
             });
         } else {
             let r = egui::Frame::new()
-                .fill(if on { STREAM.gamma_multiply(0.10) } else { SURFACE })
-                .stroke(Stroke::new(1.0, if on { STREAM.gamma_multiply(0.45) } else { BORDER }))
+                .fill(if on { theme::vivid(pal().stream).gamma_multiply(0.10) } else { pal().surface })
+                .stroke(Stroke::new(1.0, if on { theme::vivid(pal().stream).gamma_multiply(0.45) } else { pal().border }))
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(8, 8))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(RichText::new(icons::BROADCAST).font(theme::icon(16.0)).color(if on { STREAM } else { TEXT_2 }));
+                        ui.label(RichText::new(icons::BROADCAST).font(theme::icon(16.0)).color(if on { pal().stream } else { pal().text_2 }));
                         // El interruptor primero (a la derecha) y el texto en lo que quede, recortado si no cabe.
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             widgets::toggle(ui, &mut on);
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                widgets::truncated(ui, RichText::new(tr!("Modo streamer", "Streamer mode")).font(medium(12.5)).color(TEXT));
+                                widgets::truncated(ui, RichText::new(tr!("Modo streamer", "Streamer mode")).font(medium(12.5)).color(pal().text));
                             });
                         });
                     });
@@ -451,7 +519,7 @@ impl SonarApp {
             let paused = self.shared.paused.load(std::sync::atomic::Ordering::Relaxed);
             let ok = (status.output.starts_with("Sonando") || status.output.starts_with("Playing")) && !paused;
             let idle = self.shared.idle.load(std::sync::atomic::Ordering::Relaxed);
-            let color = if ok { OK } else if paused { WARN } else { DANGER };
+            let color = if ok { pal().ok } else if paused { pal().warn } else { pal().danger };
             let label = if ok && idle { tr!("En reposo", "Idle") } else if ok { tr!("Motor activo", "Engine running") } else if paused { tr!("En pausa", "Paused") } else { tr!("Sin salida", "No output") };
             // La caja de estado va abajo del todo: se rellena el hueco que sobra.
             ui.add_space((ui.available_height() - if collapsed { 34.0 } else { 78.0 }).max(0.0));
@@ -466,8 +534,8 @@ impl SonarApp {
             }
             let port = self.shared.settings.read().api_port;
             egui::Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(pal().surface)
+                .stroke(Stroke::new(1.0, pal().border))
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
@@ -475,11 +543,11 @@ impl SonarApp {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             widgets::activity_dot(ui, ok, color);
-                            ui.label(RichText::new(label).font(medium(12.5)).color(TEXT));
+                            ui.label(RichText::new(label).font(medium(12.5)).color(pal().text));
                         });
                         let detail = status.output.trim_start_matches("Sonando en: ").trim_start_matches("Playing on: ").to_string();
-                        widgets::truncated(ui, RichText::new(&detail).size(11.0).color(TEXT_3)).on_hover_text(&status.output);
-                        ui.label(RichText::new(trf!("API · puerto {port}", "API · port {port}")).font(mono(11.0)).color(TEXT_3));
+                        widgets::truncated(ui, RichText::new(&detail).size(11.0).color(pal().text_3)).on_hover_text(&status.output);
+                        ui.label(RichText::new(trf!("API · puerto {port}", "API · port {port}")).font(mono(11.0)).color(pal().text_3));
                     });
                 });
         }
@@ -490,7 +558,7 @@ impl SonarApp {
     fn sidebar_channels(&mut self, ui: &mut Ui, s: &crate::config::Settings, collapsed: bool) {
         ui.add_space(14.0);
         let full = ui.max_rect().expand2(vec2(SIDE_PAD_X, 0.0));
-        ui.painter().hline(full.x_range(), ui.cursor().top(), Stroke::new(1.0, BORDER));
+        ui.painter().hline(full.x_range(), ui.cursor().top(), Stroke::new(1.0, pal().border));
         ui.add_space(18.0);
         if !collapsed {
             ui.horizontal(|ui| {
@@ -502,14 +570,16 @@ impl SonarApp {
         let rows = Channel::ALL
             .iter()
             .map(|&ch| (Tab::Channel(ch), channel_color(ch), s.channel(ch).volume, s.channel(ch).muted))
-            .chain(std::iter::once((Tab::Mic, MIC, s.mic.volume, s.mic.muted || !s.mic.enabled)));
+            .chain(std::iter::once((Tab::Mic, pal().mic, s.mic.volume, s.mic.muted || !s.mic.enabled)));
         for (tab, color, volume, muted) in rows {
+            let color = theme::vivid(color);
             let selected = self.view == View::Mixer && self.tab == tab;
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
             let hovered = resp.hovered();
             let p = ui.painter();
             if selected || hovered {
-                p.rect_filled(rect, CornerRadius::same(9), SURFACE);
+                // En claro el menú ya es blanco: la fila se marca en gris.
+                p.rect_filled(rect, CornerRadius::same(9), if pal().light { pal().surface_3 } else { pal().surface });
             }
             let value = if muted { tr!("mudo", "off").to_string() } else { format!("{:.0}%", volume * 100.0) };
             if collapsed {
@@ -519,9 +589,9 @@ impl SonarApp {
                 let dot = pos2(rect.left() + 18.0, rect.center().y);
                 p.circle_filled(dot, 6.5, color.gamma_multiply(0.18));
                 p.circle_filled(dot, 4.0, if muted { color.gamma_multiply(0.4) } else { color });
-                let text_color = if selected || hovered { TEXT } else { TEXT_2 };
+                let text_color = if selected || hovered { pal().text } else { pal().text_2 };
                 p.text(pos2(rect.left() + 38.0, rect.center().y), egui::Align2::LEFT_CENTER, tab.label(), medium(13.5), text_color);
-                p.text(pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &value, mono(12.0), if muted { TEXT_3 } else { TEXT_2 });
+                p.text(pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, &value, mono(12.0), if muted { pal().text_3 } else { pal().text_2 });
             }
             if hovered {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -538,13 +608,12 @@ impl SonarApp {
     /// volumen general y salida a la derecha, visibles desde cualquier pestaña.
     fn top_bar(&mut self, ui: &mut Ui, s: &mut crate::config::Settings) {
         let rect = ui.max_rect();
-        // Línea inferior de la barra (el subrayado de la pestaña elegida se pinta encima).
-        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, BORDER));
         // Toda la barra mueve la ventana (doble clic = maximizar); pestañas y botones van encima.
         drag_area(ui, rect, "topbar_drag");
 
-        let outputs = self.shared.devices.read().outputs.clone();
-        let left_w = if self.view == View::Mixer { tabs_width(ui) } else { 400.0 };
+        // Si las pestañas con nombre no caben junto a la salida, solo lo lleva la elegida.
+        let compact = ui.available_width() - tabs_width(ui, None) - WINDOW_BUTTONS_W < 200.0;
+        let left_w = if self.view == View::Mixer { tabs_width(ui, compact.then_some(self.tab)) } else { 400.0 };
         let free = ui.available_width() - left_w - WINDOW_BUTTONS_W;
         let combo_w = if free >= 470.0 { 230.0 } else { (free - 30.0).clamp(150.0, 230.0) };
         let show_master = free >= combo_w + 330.0;
@@ -555,22 +624,22 @@ impl SonarApp {
                 View::Mixer => {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for tab in Tab::ALL {
-                        if tab_button(ui, tab, self.tab == tab).clicked() {
+                        if tab_button(ui, tab, self.tab == tab, compact).clicked() {
                             self.tab = tab;
                         }
                         if tab == Tab::Mix {
                             // Separador entre «Mezcla» y los canales, como en Sonar.
                             let (r, _) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
-                            ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, BORDER_STRONG));
+                            ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0, pal().border_strong));
                         }
                     }
                 }
                 View::Settings => {
-                    ui.label(RichText::new(icons::SETTINGS).font(theme::icon(20.0)).color(ACCENT));
+                    ui.label(RichText::new(icons::SETTINGS).font(theme::icon(20.0)).color(pal().accent));
                     ui.add_space(2.0);
-                    ui.label(RichText::new(tr!("Ajustes", "Settings")).font(semibold(19.0)).color(TEXT));
+                    ui.label(RichText::new(tr!("Ajustes", "Settings")).font(semibold(19.0)).color(pal().text));
                     ui.add_space(10.0);
-                    ui.label(RichText::new(tr!("Dispositivos virtuales, aplicaciones y API", "Virtual devices, apps and API")).size(12.5).color(TEXT_3));
+                    ui.label(RichText::new(tr!("Dispositivos virtuales, aplicaciones y API", "Virtual devices, apps and API")).size(12.5).color(pal().text_3));
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -578,7 +647,7 @@ impl SonarApp {
                 window_buttons(ui);
                 ui.add_space(14.0);
                 ui.spacing_mut().item_spacing.x = 8.0;
-                widgets::device_combo(ui, "out_dev", icons::HEADPHONES, &mut s.output_device, &outputs, tr!("Predeterminado de Windows", "Windows default"), combo_w);
+                self.preferred_combo(ui, s, crate::config::PriorityList::Output, icons::HEADPHONES, combo_w);
                 if show_master {
                     ui.add_space(6.0);
                     master_mini(ui, s);
@@ -591,8 +660,8 @@ impl SonarApp {
 /// Volumen general en la barra de arriba, en su propia cápsula: silencio, deslizador y porcentaje.
 fn master_mini(ui: &mut Ui, s: &mut crate::config::Settings) {
     egui::Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(pal().surface)
+        .stroke(Stroke::new(1.0, pal().border))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin { left: 12, right: 4, top: 1, bottom: 1 })
         .show(ui, |ui| {
@@ -601,11 +670,11 @@ fn master_mini(ui: &mut Ui, s: &mut crate::config::Settings) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let txt = if s.master_muted { tr!("Mudo", "Muted").to_string() } else { format!("{:.0}%", s.master_volume * 100.0) };
-                ui.add_sized([38.0, 20.0], egui::Label::new(RichText::new(txt).font(semibold(13.0)).color(if s.master_muted { DANGER } else { TEXT })));
+                ui.add_sized([38.0, 20.0], egui::Label::new(RichText::new(txt).font(semibold(13.0)).color(if s.master_muted { pal().danger } else { pal().text })));
                 ui.spacing_mut().slider_width = 100.0;
                 ui.add(egui::Slider::new(&mut s.master_volume, 0.0..=1.0).show_value(false)).on_hover_text(tr!("Volumen general (Master)", "Overall volume (Master)"));
                 let icon = if s.master_muted { icons::SPEAKER_OFF } else { icons::SPEAKER };
-                if widgets::icon_button(ui, icon, if s.master_muted { tr!("Activar sonido", "Unmute") } else { tr!("Silenciar todo", "Mute all") }, s.master_muted, DANGER).clicked() {
+                if widgets::icon_button(ui, icon, if s.master_muted { tr!("Activar sonido", "Unmute") } else { tr!("Silenciar todo", "Mute all") }, s.master_muted, pal().danger).clicked() {
                     s.master_muted = !s.master_muted;
                 }
             });
@@ -657,10 +726,10 @@ fn window_button(ui: &mut Ui, icon: &str, tooltip: &str, close: bool) -> egui::R
     let hovered = resp.hovered();
     let p = ui.painter();
     if hovered {
-        let fill = if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { SURFACE_3 };
+        let fill = if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { pal().surface_3 };
         p.rect_filled(rect, CornerRadius::ZERO, fill);
     }
-    let color = if hovered && close { Color32::WHITE } else if hovered { TEXT } else { TEXT_2 };
+    let color = if hovered && close { Color32::WHITE } else if hovered { pal().text } else { pal().text_2 };
     p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, theme::icon(15.0), color);
     resp.on_hover_text(tooltip)
 }
@@ -673,7 +742,7 @@ fn window_edges(ctx: &egui::Context) {
     }
     let screen = ctx.content_rect();
     ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("window_border")))
-        .rect_stroke(screen, CornerRadius::ZERO, Stroke::new(1.0, BORDER_STRONG), egui::StrokeKind::Inside);
+        .rect_stroke(screen, CornerRadius::ZERO, Stroke::new(1.0, pal().border_strong), egui::StrokeKind::Inside);
 
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
     use egui::ResizeDirection as D;
@@ -704,9 +773,9 @@ fn window_edges(ctx: &egui::Context) {
 
 fn tab_color(tab: Tab) -> Color32 {
     match tab {
-        Tab::Mix => ACCENT,
+        Tab::Mix => pal().accent,
         Tab::Channel(ch) => channel_color(ch),
-        Tab::Mic => MIC,
+        Tab::Mic => pal().mic,
     }
 }
 
@@ -720,18 +789,24 @@ fn tab_icon(tab: Tab) -> &'static str {
 
 const TAB_PAD: f32 = 14.0;
 
+/// Pestaña sin nombre (ventana estrecha).
+const TAB_ICON_W: f32 = 2.0 * TAB_PAD + 18.0;
+
 fn tab_size(ui: &Ui, tab: Tab) -> egui::Vec2 {
     vec2(widgets::text_width(ui, tab.label(), semibold(14.0)) + 2.0 * TAB_PAD + 26.0, TOPBAR_H)
 }
 
-fn tabs_width(ui: &Ui) -> f32 {
-    Tab::ALL.iter().map(|t| tab_size(ui, *t).x + 2.0).sum::<f32>() + 20.0
+/// Ancho de todas las pestañas; con `only`, solo esa lleva nombre.
+fn tabs_width(ui: &Ui, only: Option<Tab>) -> f32 {
+    Tab::ALL.iter().map(|t| if only.is_none_or(|o| o == *t) { tab_size(ui, *t).x + 2.0 } else { TAB_ICON_W + 2.0 }).sum::<f32>() + 20.0
 }
 
 /// Pestaña de la barra de arriba: ocupa todo el alto; la elegida lleva debajo una línea del color
 /// del canal, como las pestañas de Sonar.
-fn tab_button(ui: &mut Ui, tab: Tab, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(tab_size(ui, tab), Sense::click());
+fn tab_button(ui: &mut Ui, tab: Tab, selected: bool, compact: bool) -> egui::Response {
+    let named = selected || !compact;
+    let size = if named { tab_size(ui, tab) } else { vec2(TAB_ICON_W, TOPBAR_H) };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let color = tab_color(tab);
     let hovered = resp.hovered();
     let p = ui.painter();
@@ -739,17 +814,19 @@ fn tab_button(ui: &mut Ui, tab: Tab, selected: bool) -> egui::Response {
     if selected {
         widgets::selected_surface(ui, pill, 10);
     } else if hovered {
-        p.rect_filled(pill, CornerRadius::same(10), SURFACE_2);
+        p.rect_filled(pill, CornerRadius::same(10), if pal().light { pal().well } else { pal().surface_2 });
     }
     let icon_color = if selected || hovered { color } else { color.gamma_multiply(0.75) };
     p.text(pos2(rect.left() + TAB_PAD + 9.0, rect.center().y), egui::Align2::CENTER_CENTER, tab_icon(tab), theme::icon(17.0), icon_color);
-    let text_color = if selected { TEXT } else if hovered { TEXT } else { TEXT_2 };
+    let text_color = if selected { pal().text } else if hovered { pal().text } else { pal().text_2 };
     let font = if selected { semibold(14.0) } else { medium(14.0) };
-    p.text(pos2(rect.left() + TAB_PAD + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, tab.label(), font, text_color);
+    if named {
+        p.text(pos2(rect.left() + TAB_PAD + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, tab.label(), font, text_color);
+    }
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    resp
+    if named { resp } else { resp.on_hover_text(tab.label()) }
 }
 
 /// Elemento del menú lateral con indicador de selección. Plegado, solo el icono centrado.
@@ -759,10 +836,10 @@ fn nav_item(ui: &mut Ui, icon: &str, label: &str, selected: bool, collapsed: boo
     if selected {
         widgets::selected_surface(ui, rect, 11);
     } else if hovered {
-        ui.painter().rect_filled(rect, CornerRadius::same(11), SURFACE);
+        ui.painter().rect_filled(rect, CornerRadius::same(11), if pal().light { pal().well } else { pal().surface });
     }
     let p = ui.painter();
-    let color: Color32 = if selected { TEXT } else if hovered { TEXT } else { TEXT_2 };
+    let color: Color32 = if selected { pal().text } else if hovered { pal().text } else { pal().text_2 };
     let icon_color = color;
     if collapsed {
         p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, theme::icon(19.0), icon_color);

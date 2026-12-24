@@ -15,6 +15,9 @@ fn shared() -> Arc<Shared> {
     s.channels[0].device = Some(SECRET_DEVICE.into());
     s.streamer.device = Some(SECRET_DEVICE.into());
     s.output_device = Some(SECRET_DEVICE.into());
+    s.output_fallbacks = vec![SECRET_DEVICE.into()];
+    s.channels[1].outputs = vec![SECRET_DEVICE.into()];
+    s.device_names.insert(SECRET_DEVICE.into(), "secreto-nombre".into());
     Arc::new(Shared::new(s))
 }
 
@@ -81,6 +84,8 @@ async fn blocked_routes_are_404_even_with_token() {
         ("POST", "/api/quit"),
         ("POST", "/api/setup"),
         ("GET", "/api/devices"),
+        ("GET", "/api/priority"),
+        ("PUT", "/api/priority/output"),
         ("POST", "/api/devices/tidy"),
         ("POST", "/api/devices/show-hidden"),
         ("POST", "/api/import"),
@@ -395,4 +400,16 @@ async fn websocket_pushes_state_meters_and_honours_limits() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(ws::clients(), 0);
+}
+
+/// Bajar el juego al hablar: se cambia por la API local, con límites, y no desde la red.
+#[tokio::test]
+async fn ducking_is_patched_locally_only() {
+    let sh = shared();
+    let (code, body) = local(&sh, "PATCH", "/api/ducking", "127.0.0.1:7878", Some(r#"{"enabled":true,"amount_db":99}"#)).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    let d = sh.settings.read().ducking.clone();
+    assert!(d.enabled && !d.media && d.amount_db == crate::config::DuckingSettings::MAX_DB);
+    let (code, _) = remote(&sh, "PATCH", "/api/ducking", sh.settings.read().remote_token.clone().as_deref(), Some(r#"{"enabled":false}"#)).await;
+    assert_eq!(code, StatusCode::NOT_FOUND);
 }

@@ -20,9 +20,13 @@ impl SonarApp {
         }
         self.virtual_devices_card(ui, s);
         ui.add_space(16.0);
+        self.priority_card(ui, s);
+        ui.add_space(16.0);
         self.apps_card(ui, s);
         ui.add_space(16.0);
         self.hotkeys_card(ui, s);
+        ui.add_space(16.0);
+        appearance_card(ui, s);
         ui.add_space(16.0);
         self.general_card(ui, s);
         ui.add_space(16.0);
@@ -37,7 +41,7 @@ impl SonarApp {
 
     /// Desinstalar todo: Rust Sonar, su configuración y los drivers de VB-Audio que instaló.
     fn uninstall_card(&mut self, ui: &mut Ui) {
-        card(ui, Some(DANGER), false, |ui| {
+        card(ui, Some(pal().danger), false, |ui| {
             section_header(
                 ui,
                 icons::TRASH,
@@ -57,7 +61,7 @@ impl SonarApp {
                 widgets::notice(
                     ui,
                     icons::WARNING,
-                    WARN,
+                    pal().warn,
                     &trf!(
                         "Se quitarán los drivers {} (con sus dispositivos, programas y archivos), Rust Sonar y su configuración. \
                          Los dispositivos de Windows vuelven a como estaban. Si usas Voicemeeter o VB-CABLE con otros programas, \
@@ -90,7 +94,7 @@ impl SonarApp {
             }
             if let Some((ok, msg)) = self.uninstall_msg.lock().clone() {
                 ui.add_space(8.0);
-                let (icon, color) = if ok { (icons::INFO, ACCENT) } else { (icons::WARNING, DANGER) };
+                let (icon, color) = if ok { (icons::INFO, pal().accent) } else { (icons::WARNING, pal().danger) };
                 widgets::notice(ui, icon, color, &msg);
             }
         });
@@ -102,15 +106,15 @@ impl SonarApp {
         // Lo que se ofrece en los desplegables: solo virtuales, o todos si se pide.
         let choices = if self.show_all_devices { devices.outputs.clone() } else { cables.clone() };
 
-        card(ui, Some(ACCENT), false, |ui| {
+        card(ui, Some(pal().accent), false, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icons::VIRTUAL_DEVICES).font(theme::icon(18.0)).color(TEXT_2));
+                ui.label(RichText::new(icons::VIRTUAL_DEVICES).font(theme::icon(18.0)).color(pal().text_2));
                 ui.label(RichText::new(tr!("Dispositivos virtuales", "Virtual devices")).font(semibold(15.0)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (text, color) = match cables.len() {
-                        0 => (tr!("Ningún dispositivo virtual", "No virtual devices").to_string(), WARN),
-                        n if n < 5 => (trf!("{n} de 5 dispositivos virtuales", "{n} of 5 virtual devices"), WARN),
-                        n => (trf!("{n} dispositivos virtuales", "{n} virtual devices"), OK),
+                        0 => (tr!("Ningún dispositivo virtual", "No virtual devices").to_string(), pal().warn),
+                        n if n < 5 => (trf!("{n} de 5 dispositivos virtuales", "{n} of 5 virtual devices"), pal().warn),
+                        n => (trf!("{n} dispositivos virtuales", "{n} virtual devices"), pal().ok),
                     };
                     widgets::pill(ui, &text, color);
                 });
@@ -127,7 +131,7 @@ impl SonarApp {
                     ),
                 )
                 .size(12.5)
-                .color(TEXT_3),
+                .color(pal().text_3),
             );
             ui.add_space(10.0);
 
@@ -135,7 +139,7 @@ impl SonarApp {
                 for role in Role::ALL {
                     let (icon, color) = match role {
                         Role::Channel(ch) => (theme::channel_icon(ch), channel_color(ch)),
-                        Role::Mic => (icons::MICROPHONE, MIC),
+                        Role::Mic => (icons::MICROPHONE, pal().mic),
                     };
                     ui.horizontal(|ui| {
                         widgets::badge_icon(ui, icon, color, 26.0);
@@ -157,7 +161,7 @@ impl SonarApp {
                             None => tr!("Sin micrófono virtual", "No virtual microphone").to_string(),
                         },
                     };
-                    ui.label(RichText::new(hint).size(12.0).color(TEXT_3));
+                    ui.label(RichText::new(hint).size(12.0).color(pal().text_3));
                     ui.end_row();
                 }
             });
@@ -199,7 +203,7 @@ impl SonarApp {
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                widgets::badge_icon(ui, icons::SPEAKER_OFF, TEXT_2, 26.0);
+                widgets::badge_icon(ui, icons::SPEAKER_OFF, pal().text_2, 26.0);
                 ui.allocate_ui_with_layout(egui::vec2(96.0, 22.0), Layout::left_to_right(Align::Center), |ui| {
                     ui.label(RichText::new(tr!("Salida silenciosa", "Silent output")).font(medium(13.5)));
                 });
@@ -211,18 +215,18 @@ impl SonarApp {
                     .cloned()
                     .collect();
                 widgets::device_combo(ui, "sink_dev", icons::PLUG, &mut s.sink_device, &real, tr!("No usar", "Don't use"), 320.0);
-                ui.add(egui::Label::new(RichText::new(tr!("Sin dispositivos virtuales: las apps suenan aquí (sin altavoces) y se capturan una a una", "Without virtual devices: apps play here (no speakers attached) and are captured one by one")).size(12.0).color(TEXT_3)).wrap());
+                ui.add(egui::Label::new(RichText::new(tr!("Sin dispositivos virtuales: las apps suenan aquí (sin altavoces) y se capturan una a una", "Without virtual devices: apps play here (no speakers attached) and are captured one by one")).size(12.0).color(pal().text_3)).wrap());
             });
             ui.add_space(6.0);
-            ui.checkbox(&mut self.show_all_devices, RichText::new(tr!("Mostrar todos los dispositivos en los desplegables", "Show every device in the drop-downs")).size(12.5).color(TEXT_2));
+            ui.checkbox(&mut self.show_all_devices, RichText::new(tr!("Mostrar todos los dispositivos en los desplegables", "Show every device in the drop-downs")).size(12.5).color(pal().text_2));
 
             for problem in s.virtual_device_problems() {
                 ui.add_space(6.0);
-                widgets::notice(ui, icons::WARNING, DANGER, &problem);
+                widgets::notice(ui, icons::WARNING, pal().danger, &problem);
             }
 
             ui.add_space(8.0);
-            egui::CollapsingHeader::new(RichText::new(trf!("{}  ¿De dónde salen los dispositivos virtuales?", "{}  Where do the virtual devices come from?", icons::HELP)).color(TEXT_2))
+            egui::CollapsingHeader::new(RichText::new(trf!("{}  ¿De dónde salen los dispositivos virtuales?", "{}  Where do the virtual devices come from?", icons::HELP)).color(pal().text_2))
                 .id_salt("help_cables")
                 .show(ui, |ui| {
                     for (n, text) in [
@@ -235,8 +239,8 @@ impl SonarApp {
                     .enumerate()
                     {
                         ui.horizontal_wrapped(|ui| {
-                            widgets::badge_icon(ui, &(n + 1).to_string(), ACCENT, 22.0);
-                            ui.label(RichText::new(*text).color(TEXT_2));
+                            widgets::badge_icon(ui, &(n + 1).to_string(), pal().accent, 22.0);
+                            ui.label(RichText::new(*text).color(pal().text_2));
                         });
                     }
                     ui.add_space(4.0);
@@ -246,7 +250,7 @@ impl SonarApp {
                             icons::SHIELD
                         ))
                         .size(12.0)
-                        .color(TEXT_3),
+                        .color(pal().text_3),
                     );
                 });
         });
@@ -257,7 +261,7 @@ impl SonarApp {
         card(ui, None, false, |ui| {
             section_header(ui, icons::APP, tr!("Aplicaciones", "Apps"), Some(tr!("Apps que están reproduciendo audio ahora mismo", "Apps playing audio right now")));
             if apps.is_empty() {
-                ui.label(RichText::new(tr!("Ninguna aplicación está sonando.", "No app is playing.")).color(TEXT_3));
+                ui.label(RichText::new(tr!("Ninguna aplicación está sonando.", "No app is playing.")).color(pal().text_3));
                 return;
             }
             egui::Grid::new("apps").striped(false).num_columns(5).spacing([18.0, 8.0]).show(ui, |ui| {
@@ -267,9 +271,9 @@ impl SonarApp {
                 ui.end_row();
                 for app in &apps {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(icons::APP).font(theme::icon(15.0)).color(TEXT_2));
+                        ui.label(RichText::new(icons::APP).font(theme::icon(15.0)).color(pal().text_2));
                         ui.label(RichText::new(&app.name).font(medium(13.5)));
-                        ui.label(RichText::new(format!("PID {}", app.pid)).size(11.5).color(TEXT_3));
+                        ui.label(RichText::new(format!("PID {}", app.pid)).size(11.5).color(pal().text_3));
                     });
                     let level = ((crate::dsp::lin_to_db(app.peak) + 60.0) / 60.0).clamp(0.0, 1.0);
                     widgets::hmeter(ui, level, 110.0, Some(channel_color(app.channel)));
@@ -286,15 +290,15 @@ impl SonarApp {
                         s.app_routes.insert(app.name.to_ascii_lowercase(), ch);
                     }
                     match &app.error {
-                        Some(e) => widgets::pill(ui, tr!("Error", "Error"), DANGER).on_hover_text(e),
-                        None if app.stuck => widgets::pill(ui, tr!("En otro canal", "Wrong channel"), WARN).on_hover_text(tr!(
+                        Some(e) => widgets::pill(ui, tr!("Error", "Error"), pal().danger).on_hover_text(e),
+                        None if app.stuck => widgets::pill(ui, tr!("En otro canal", "Wrong channel"), pal().warn).on_hover_text(tr!(
                             "Empezó a sonar antes de enrutarla y Windows no mueve un audio que ya suena. Pausa unos segundos o recarga en la app",
                             "It started playing before it was routed and Windows doesn't move audio that's already playing. Pause for a few seconds or reload in the app"
                         )),
-                        None if app.via_device => widgets::pill(ui, tr!("Enrutada", "Routed"), ACCENT),
-                        None if app.direct => widgets::pill(ui, tr!("Directa", "Direct"), WARN)
+                        None if app.via_device => widgets::pill(ui, tr!("Enrutada", "Routed"), pal().accent),
+                        None if app.direct => widgets::pill(ui, tr!("Directa", "Direct"), pal().warn)
                             .on_hover_text(tr!("Suena directamente en tus auriculares, fuera del mezclador. Dale un dispositivo virtual a su canal para controlarla", "Plays straight to your headphones, outside the mixer. Give its channel a virtual device to control it")),
-                        None => widgets::pill(ui, tr!("Capturando", "Capturing"), OK),
+                        None => widgets::pill(ui, tr!("Capturando", "Capturing"), pal().ok),
                     };
                     if secondary_button(ui, icons::CLOSE, tr!("Ignorar", "Ignore"), true).on_hover_text(tr!("No capturar nunca esta app", "Never capture this app")).clicked() {
                         s.ignored_apps.insert(app.name.to_ascii_lowercase());
@@ -372,12 +376,12 @@ impl SonarApp {
             egui::Grid::new("hotkeys").num_columns(3).spacing([16.0, 8.0]).show(ui, |ui| {
                 for t in actions {
                     let (icon, color) = match t {
-                        HotkeyAction::Mute(MuteTarget::Mic) => (icons::MICROPHONE, MIC),
-                        HotkeyAction::Mute(MuteTarget::Master) => (icons::HEADPHONES, MASTER),
+                        HotkeyAction::Mute(MuteTarget::Mic) => (icons::MICROPHONE, pal().mic),
+                        HotkeyAction::Mute(MuteTarget::Master) => (icons::HEADPHONES, pal().master),
                         HotkeyAction::Mute(MuteTarget::Channel(ch)) => (theme::channel_icon(ch), channel_color(ch)),
-                        HotkeyAction::Mute(MuteTarget::Stream) => (icons::BROADCAST, STREAM),
-                        HotkeyAction::Volume { stream: false, up } => (if up { icons::SPEAKER_UP } else { icons::SPEAKER_DOWN }, MASTER),
-                        HotkeyAction::Volume { stream: true, up } => (if up { icons::SPEAKER_UP } else { icons::SPEAKER_DOWN }, STREAM),
+                        HotkeyAction::Mute(MuteTarget::Stream) => (icons::BROADCAST, pal().stream),
+                        HotkeyAction::Volume { stream: false, up } => (if up { icons::SPEAKER_UP } else { icons::SPEAKER_DOWN }, pal().master),
+                        HotkeyAction::Volume { stream: true, up } => (if up { icons::SPEAKER_UP } else { icons::SPEAKER_DOWN }, pal().stream),
                     };
                     ui.horizontal(|ui| {
                         widgets::badge_icon(ui, icon, color, 26.0);
@@ -405,12 +409,12 @@ impl SonarApp {
                     let current = s.hotkeys.get(t).cloned();
                     ui.horizontal(|ui| {
                         let (text, color, stroke) = match (&current, recording) {
-                            (_, true) => (tr!("Pulsa la combinación…", "Press the shortcut…").to_string(), ACCENT, ACCENT),
-                            (Some(h), false) => (hotkeys::label(h), TEXT, BORDER_STRONG),
-                            (None, false) => (tr!("Sin atajo", "No shortcut").to_string(), TEXT_3, BORDER),
+                            (_, true) => (tr!("Pulsa la combinación…", "Press the shortcut…").to_string(), pal().accent, pal().accent),
+                            (Some(h), false) => (hotkeys::label(h), pal().text, pal().border_strong),
+                            (None, false) => (tr!("Sin atajo", "No shortcut").to_string(), pal().text_3, pal().border),
                         };
                         let button = egui::Button::new(RichText::new(text).font(medium(13.0)).color(color))
-                            .fill(if recording { ACCENT.gamma_multiply(0.10) } else { SURFACE_2 })
+                            .fill(if recording { pal().accent.gamma_multiply(0.10) } else { pal().surface_2 })
                             .stroke(Stroke::new(1.0, stroke))
                             .corner_radius(CornerRadius::same(8))
                             .min_size(egui::vec2(200.0, 30.0));
@@ -418,19 +422,19 @@ impl SonarApp {
                         if ui.add(button).on_hover_text(hint).clicked() {
                             self.set_capturing(if recording { None } else { Some(t) }, s.api_port);
                         }
-                        if current.is_some() && !recording && widgets::icon_button(ui, icons::CLOSE, tr!("Quitar el atajo", "Remove the shortcut"), false, DANGER).clicked() {
+                        if current.is_some() && !recording && widgets::icon_button(ui, icons::CLOSE, tr!("Quitar el atajo", "Remove the shortcut"), false, pal().danger).clicked() {
                             s.hotkeys.assign(t, None);
                         }
                     });
 
                     if recording {
                         if let Some(hint) = self.capture_hint {
-                            ui.label(RichText::new(hint).size(12.0).color(WARN));
+                            ui.label(RichText::new(hint).size(12.0).color(pal().warn));
                         } else {
-                            ui.label(RichText::new(tr!("Esc para cancelar", "Esc to cancel")).size(12.0).color(TEXT_3));
+                            ui.label(RichText::new(tr!("Esc para cancelar", "Esc to cancel")).size(12.0).color(pal().text_3));
                         }
                     } else if current.is_some() && conflicts.contains(&t) {
-                        widgets::pill(ui, tr!("En uso por otro programa", "Used by another program"), DANGER)
+                        widgets::pill(ui, tr!("En uso por otro programa", "Used by another program"), pal().danger)
                             .on_hover_text(tr!("Windows no deja registrarlo porque otro programa ya usa esa combinación: elige otra", "Windows won't register it because another program already uses that combination: pick another one"));
                     } else {
                         ui.label("");
@@ -449,15 +453,15 @@ impl SonarApp {
             ui.add_space(8.0);
             ui.add_enabled_ui(s.overlay.enabled, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(icons::BELL).font(theme::icon(15.0)).color(TEXT_2));
-                    ui.label(RichText::new(tr!("Posición", "Position")).color(TEXT_2));
+                    ui.label(RichText::new(icons::BELL).font(theme::icon(15.0)).color(pal().text_2));
+                    ui.label(RichText::new(tr!("Posición", "Position")).color(pal().text_2));
                     egui::ComboBox::from_id_salt("overlay_corner").selected_text(s.overlay.corner.label()).width(190.0).show_ui(ui, |ui| {
                         for c in OverlayCorner::ALL {
                             ui.selectable_value(&mut s.overlay.corner, c, c.label());
                         }
                     });
                     ui.add_space(12.0);
-                    ui.label(RichText::new(tr!("Duración", "Duration")).color(TEXT_2));
+                    ui.label(RichText::new(tr!("Duración", "Duration")).color(pal().text_2));
                     ui.add(egui::Slider::new(&mut s.overlay.seconds, 1.0..=6.0).step_by(0.5).fixed_decimals(1).suffix(" s"));
                     ui.add_space(12.0);
                     if secondary_button(ui, icons::PLAY, tr!("Probar", "Preview"), true).on_hover_text(tr!("Muestra el aviso del micrófono", "Shows the microphone notice")).clicked() {
@@ -487,16 +491,25 @@ impl SonarApp {
             tr!("Gestionar los predeterminados de Windows", "Manage Windows defaults"),
             tr!("Al abrir: Juego como salida y el micro virtual como micrófono. Al salir: vuelven tus auriculares y tu micro", "On start: Game as output and the virtual mic as microphone. On quit: your headphones and mic come back"),
         );
+        ui.add_space(6.0);
+        widgets::toggle_row(
+            ui,
+            &mut s.check_updates,
+            tr!("Avisar de actualizaciones", "Tell me about updates"),
+            tr!("Consulta en GitHub dos veces al día si hay una versión nueva. No instala nada por su cuenta", "Asks GitHub twice a day whether there's a new version. It never installs anything by itself"),
+        );
+        ui.add_space(4.0);
+        self.update_row(ui, s.api_port);
         ui.add_space(12.0);
         egui::Grid::new("general").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
-            ui.label(RichText::new(tr!("Idioma · Language", "Language · Idioma")).color(TEXT_2));
+            ui.label(RichText::new(tr!("Idioma · Language", "Language · Idioma")).color(pal().text_2));
             egui::ComboBox::from_id_salt("language").selected_text(s.language.label()).show_ui(ui, |ui| {
                 for lang in crate::i18n::Language::ALL {
                     ui.selectable_value(&mut s.language, lang, lang.label());
                 }
             });
             ui.end_row();
-            ui.label(RichText::new(tr!("Canal para apps nuevas", "Channel for new apps")).color(TEXT_2)).on_hover_text(tr!(
+            ui.label(RichText::new(tr!("Canal para apps nuevas", "Channel for new apps")).color(pal().text_2)).on_hover_text(tr!(
                 "También es la salida predeterminada de Windows: aquí suena lo que no se puede enrutar, como el vídeo con DRM (Netflix, Crunchyroll…) y las apps que empiezan a sonar antes de enrutarlas",
                 "It's also the Windows default output: anything that can't be routed plays here, like DRM video (Netflix, Crunchyroll…) and apps that start playing before they're routed"
             ));
@@ -508,28 +521,28 @@ impl SonarApp {
                     }
                 });
             ui.end_row();
-            ui.label(RichText::new(tr!("Puerto de la API", "API port")).color(TEXT_2));
+            ui.label(RichText::new(tr!("Puerto de la API", "API port")).color(pal().text_2));
             ui.horizontal(|ui| {
                 ui.add(egui::DragValue::new(&mut s.api_port).range(1024..=65535));
-                ui.label(RichText::new(tr!("se aplica al reiniciar", "applies after restart")).size(12.0).color(TEXT_3));
+                ui.label(RichText::new(tr!("se aplica al reiniciar", "applies after restart")).size(12.0).color(pal().text_3));
             });
             ui.end_row();
-            ui.label(RichText::new(tr!("Archivo de configuración", "Config file")).color(TEXT_2));
-            ui.label(RichText::new(Settings::path().display().to_string()).monospace().color(TEXT_3));
+            ui.label(RichText::new(tr!("Archivo de configuración", "Config file")).color(pal().text_2));
+            ui.label(RichText::new(Settings::path().display().to_string()).monospace().color(pal().text_3));
             ui.end_row();
         });
 
         ui.add_space(12.0);
         widgets::caption(ui, tr!("Aplicaciones ignoradas", "Ignored apps"));
-        ui.label(RichText::new(tr!("No se capturan nunca. Evita bucles con otras apps de audio.", "Never captured. Prevents loops with other audio apps.")).size(12.0).color(TEXT_3));
+        ui.label(RichText::new(tr!("No se capturan nunca. Evita bucles con otras apps de audio.", "Never captured. Prevents loops with other audio apps.")).size(12.0).color(pal().text_3));
         let mut unignore = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             for name in &s.ignored_apps {
                 let text = RichText::new(format!("{name}   {}", icons::CLOSE)).size(12.5);
                 let chip = egui::Button::new(text)
-                    .fill(SURFACE_2)
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .fill(pal().surface_2)
+                    .stroke(Stroke::new(1.0, pal().border))
                     .corner_radius(CornerRadius::same(12));
                 if ui.add(chip).on_hover_text(tr!("Volver a capturar", "Capture again")).clicked() {
                     unignore = Some(name.clone());
@@ -551,6 +564,35 @@ impl SonarApp {
 }
 
 impl SonarApp {
+    /// Versión instalada, resultado de la última consulta y «Buscar ahora».
+    fn update_row(&self, ui: &mut Ui, port: u16) {
+        use crate::updates;
+        let st = self.shared.status.read().update.clone();
+        ui.horizontal(|ui| {
+            let (text, color) = if st.checking {
+                (tr!("buscando…", "checking…").to_owned(), pal().text_3)
+            } else if let Some(e) = &st.error {
+                (e.clone(), pal().warn)
+            } else if let Some(v) = &st.available {
+                (trf!("hay una nueva: {v}", "new version: {v}"), pal().ok)
+            } else if st.checked {
+                (tr!("es la última", "up to date").to_owned(), pal().text_3)
+            } else {
+                (String::new(), pal().text_3)
+            };
+            ui.label(RichText::new(trf!("Versión {}", "Version {}", updates::CURRENT)).size(12.5).color(pal().text_2));
+            ui.label(RichText::new(text).size(12.5).color(color));
+            if let Some(v) = &st.available
+                && secondary_button(ui, icons::SPARKLE, tr!("Descargar", "Download"), true).clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(updates::page(v)));
+            }
+            if secondary_button(ui, icons::REFRESH, tr!("Buscar ahora", "Check now"), !st.checking).clicked() {
+                super::client::check_update(port);
+            }
+        });
+    }
+
     /// Control remoto: emparejar el celular con un QR. Apagado por defecto; con él apagado el motor
     /// no abre ningún puerto en la red.
     fn remote_card(&mut self, ui: &mut Ui, s: &mut Settings) {
@@ -563,7 +605,7 @@ impl SonarApp {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
         let info = self.remote_info.lock().clone();
 
-        card(ui, s.remote_enabled.then_some(ACCENT), false, |ui| {
+        card(ui, s.remote_enabled.then_some(pal().accent), false, |ui| {
             section_header(
                 ui,
                 icons::DEVICE_MOBILE,
@@ -593,12 +635,12 @@ impl SonarApp {
             let Some(info) = info.filter(|i| i.enabled && (i.status.running || i.status.error.is_some())) else {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new(tr!("Iniciando…", "Starting…")).color(TEXT_2));
+                    ui.label(RichText::new(tr!("Iniciando…", "Starting…")).color(pal().text_2));
                 });
                 return;
             };
             if let Some(err) = &info.status.error {
-                widgets::notice(ui, icons::WARNING, DANGER, err);
+                widgets::notice(ui, icons::WARNING, pal().danger, err);
                 ui.add_space(8.0);
             }
 
@@ -620,27 +662,27 @@ impl SonarApp {
                                 self.show_qr = true;
                             }
                         }
-                        None => wrapped_notice(ui, icons::WIFI, WARN, tr!("No encuentro una red local (WiFi o cable) para emparejar.", "Can't find a local network (WiFi or cable) to pair over.")),
+                        None => widgets::wrapped_notice(ui, icons::WIFI, pal().warn, tr!("No encuentro una red local (WiFi o cable) para emparejar.", "Can't find a local network (WiFi or cable) to pair over.")),
                     }
                 });
                 ui.add_space(18.0);
 
                 ui.vertical(|ui| {
                     ui.label(RichText::new(tr!("Escanea el código con la app Rust Sonar Remote", "Scan the code with the Rust Sonar Remote app")).font(semibold(14.0)));
-                    ui.label(RichText::new(tr!("En el celular: Emparejar › Escanear QR. Tiene que estar en la misma WiFi que esta PC.", "On your phone: Pair › Scan QR. It must be on the same WiFi as this PC.")).size(12.0).color(TEXT_3));
+                    ui.label(RichText::new(tr!("En el celular: Emparejar › Escanear QR. Tiene que estar en la misma WiFi que esta PC.", "On your phone: Pair › Scan QR. It must be on the same WiFi as this PC.")).size(12.0).color(pal().text_3));
                     ui.add_space(8.0);
                     let port = info.status.port;
                     egui::Grid::new("remote_info").num_columns(2).spacing([18.0, 8.0]).show(ui, |ui| {
-                        ui.label(RichText::new(tr!("PC", "PC")).color(TEXT_2));
+                        ui.label(RichText::new(tr!("PC", "PC")).color(pal().text_2));
                         ui.label(RichText::new(&info.name).font(medium(13.5)));
                         ui.end_row();
 
-                        ui.label(RichText::new(tr!("Dirección", "Address")).color(TEXT_2));
+                        ui.label(RichText::new(tr!("Dirección", "Address")).color(pal().text_2));
                         let addr = info.status.ip.map(|ip| format!("{ip}:{port}")).unwrap_or_else(|| format!("—:{port}"));
-                        ui.label(RichText::new(addr).monospace().color(TEXT));
+                        ui.label(RichText::new(addr).monospace().color(pal().text));
                         ui.end_row();
 
-                        ui.label(RichText::new(tr!("Red", "Network")).color(TEXT_2));
+                        ui.label(RichText::new(tr!("Red", "Network")).color(pal().text_2));
                         if info.interfaces.len() > 1 || s.remote_iface.is_some() {
                             let current = info.iface.clone().unwrap_or_else(|| tr!("Ninguna", "None").into());
                             let selected = if s.remote_iface.is_none() { trf!("Automática ({current})", "Automatic ({current})") } else { current };
@@ -651,32 +693,32 @@ impl SonarApp {
                                 }
                             });
                         } else {
-                            ui.label(RichText::new(format!("{}  {}", icons::WIFI, info.iface.as_deref().unwrap_or("—"))).color(TEXT));
+                            ui.label(RichText::new(format!("{}  {}", icons::WIFI, info.iface.as_deref().unwrap_or("—"))).color(pal().text));
                         }
                         ui.end_row();
 
-                        ui.label(RichText::new(tr!("Puerto", "Port")).color(TEXT_2));
+                        ui.label(RichText::new(tr!("Puerto", "Port")).color(pal().text_2));
                         ui.horizontal(|ui| {
                             ui.add(egui::DragValue::new(&mut s.remote_port).range(1024..=65535).speed(0.0));
-                            ui.label(RichText::new(tr!("se aplica al momento", "applies right away")).size(12.0).color(TEXT_3));
+                            ui.label(RichText::new(tr!("se aplica al momento", "applies right away")).size(12.0).color(pal().text_3));
                         });
                         ui.end_row();
 
-                        ui.label(RichText::new(tr!("Celulares", "Phones")).color(TEXT_2));
+                        ui.label(RichText::new(tr!("Celulares", "Phones")).color(pal().text_2));
                         let n = info.clients;
                         let (text, color) = match n {
-                            0 => (tr!("Ninguno conectado", "None connected").to_string(), TEXT_3),
-                            1 => (tr!("1 conectado ahora", "1 connected now").to_string(), OK),
-                            n => (trf!("{n} conectados ahora", "{n} connected now"), OK),
+                            0 => (tr!("Ninguno conectado", "None connected").to_string(), pal().text_3),
+                            1 => (tr!("1 conectado ahora", "1 connected now").to_string(), pal().ok),
+                            n => (trf!("{n} conectados ahora", "{n} connected now"), pal().ok),
                         };
                         widgets::pill(ui, &text, color).on_hover_text(trf!("Como mucho {} a la vez", "At most {} at a time", info.max_clients));
                         ui.end_row();
 
-                        ui.label(RichText::new(tr!("Descubrimiento", "Discovery")).color(TEXT_2));
+                        ui.label(RichText::new(tr!("Descubrimiento", "Discovery")).color(pal().text_2));
                         if info.status.mdns {
-                            widgets::pill(ui, tr!("Visible en la red (mDNS)", "Visible on the network (mDNS)"), ACCENT);
+                            widgets::pill(ui, tr!("Visible en la red (mDNS)", "Visible on the network (mDNS)"), pal().accent);
                         } else {
-                            widgets::pill(ui, tr!("Sin mDNS: usa el QR o la IP", "No mDNS: use the QR or the IP"), WARN);
+                            widgets::pill(ui, tr!("Sin mDNS: usa el QR o la IP", "No mDNS: use the QR or the IP"), pal().warn);
                         }
                         ui.end_row();
                     });
@@ -688,7 +730,7 @@ impl SonarApp {
                             self.confirm_regen = true;
                         }
                     } else {
-                        wrapped_notice(ui, icons::WARNING, WARN, tr!("Los celulares emparejados se van a desconectar y tendrán que volver a escanear el QR.", "Paired phones will be disconnected and will have to scan the QR again."));
+                        widgets::wrapped_notice(ui, icons::WARNING, pal().warn, tr!("Los celulares emparejados se van a desconectar y tendrán que volver a escanear el QR.", "Paired phones will be disconnected and will have to scan the QR again."));
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             if widgets::danger_button(ui, icons::REFRESH, tr!("Sí, regenerar", "Yes, regenerate")).clicked() {
@@ -714,7 +756,7 @@ impl SonarApp {
                     icons::LOCK
                 ))
                 .size(12.0)
-                .color(TEXT_3),
+                .color(pal().text_3),
             ).wrap());
         });
     }
@@ -728,7 +770,7 @@ impl SonarApp {
                 let n = w + 2 * QUIET;
                 let mut px = vec![Color32::WHITE; n * n];
                 for (i, _) in dark.iter().enumerate().filter(|(_, d)| **d) {
-                    px[(i / w + QUIET) * n + i % w + QUIET] = BG;
+                    px[(i / w + QUIET) * n + i % w + QUIET] = Color32::BLACK;
                 }
                 let tex = ui.ctx().load_texture("remote-qr", egui::ColorImage::new([n, n], px), egui::TextureOptions::NEAREST);
                 (url.to_string(), tex)
@@ -742,28 +784,33 @@ impl SonarApp {
     }
 }
 
+/// Elegir el tema con una miniatura de cada uno. Se aplica al momento.
+fn appearance_card(ui: &mut Ui, s: &mut Settings) {
+    card(ui, None, false, |ui| {
+        section_header(
+            ui,
+            icons::PALETTE,
+            tr!("Apariencia", "Appearance"),
+            Some(tr!("Colores de la ventana y del aviso en pantalla", "Colors of the window and the on-screen notice")),
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            for t in Theme::ALL {
+                if super::palette::tile(ui, t, s.theme == t, 190.0).clicked() {
+                    s.theme = t;
+                }
+            }
+        });
+    });
+}
+
 /// Hueco del QR mientras está oculto.
 fn qr_placeholder(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(12), SURFACE_2);
-    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, BORDER), egui::StrokeKind::Inside);
-    p.text(rect.center(), egui::Align2::CENTER_CENTER, icons::QR_CODE, theme::icon(64.0), TEXT_3);
-}
-
-/// Como `widgets::notice`, pero el texto salta de línea (los avisos largos no ensanchan la tarjeta).
-fn wrapped_notice(ui: &mut Ui, icon: &str, color: Color32, text: &str) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.10))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(10, 7))
-        .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.label(RichText::new(icon).font(theme::icon(15.0)).color(color));
-                ui.add(egui::Label::new(RichText::new(text).size(12.5).color(TEXT)).wrap());
-            });
-        });
+    p.rect_filled(rect, CornerRadius::same(12), pal().surface_2);
+    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, pal().border), egui::StrokeKind::Inside);
+    p.text(rect.center(), egui::Align2::CENTER_CENTER, icons::QR_CODE, theme::icon(64.0), pal().text_3);
 }
 
 /// Aviso del firewall: la regla del instalador cubre el puerto 7879 en redes privadas.
@@ -771,7 +818,7 @@ fn firewall_notice(ui: &mut Ui, info: &crate::remote::UiInfo) {
     let port = info.status.port;
     let rule_ok = info.status.firewall_rule == Some(true) && port == 7879;
     if rule_ok {
-        ui.label(RichText::new(trf!("{}  Firewall: permitido en redes privadas (regla del instalador).", "{}  Firewall: allowed on private networks (installer rule).", icons::SHIELD)).size(12.0).color(TEXT_3));
+        ui.label(RichText::new(trf!("{}  Firewall: permitido en redes privadas (regla del instalador).", "{}  Firewall: allowed on private networks (installer rule).", icons::SHIELD)).size(12.0).color(pal().text_3));
         return;
     }
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "rust_sonar.exe".into());
@@ -781,10 +828,10 @@ fn firewall_notice(ui: &mut Ui, info: &crate::remote::UiInfo) {
         crate::remote::FIREWALL_RULE_TCP,
         crate::remote::FIREWALL_RULE_MDNS,
     );
-    wrapped_notice(
+    widgets::wrapped_notice(
         ui,
         icons::SHIELD,
-        WARN,
+        pal().warn,
         &trf!(
             "Si el celular no conecta: la red de Windows tiene que estar como «Privada» y el firewall tiene que dejar pasar el puerto {port}. \
              Windows lo pregunta la primera vez (marca «Redes privadas»), o copia el comando y ejecútalo en una consola de administrador.",
@@ -803,7 +850,7 @@ fn api_card(ui: &mut Ui, s: &Settings) {
         section_header(ui, icons::BROADCAST, tr!("API local", "Local API"), Some(tr!("Controla Rust Sonar desde Stream Deck, scripts o una web", "Control Rust Sonar from a Stream Deck, scripts or a web page")));
         let port = s.api_port;
         egui::Frame::new()
-            .fill(BG)
+            .fill(pal().well)
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
@@ -812,6 +859,7 @@ fn api_card(ui: &mut Ui, s: &Settings) {
                     ("GET", format!("http://127.0.0.1:{port}/api/state"), ""),
                     ("PATCH", "/api/channels/game".into(), r#"{"volume":0.5,"muted":false}"#),
                     ("PUT", "/api/chatmix".into(), r#"{"value":-0.3}"#),
+                    ("PATCH", "/api/ducking".into(), r#"{"enabled":true,"amount_db":10}"#),
                     ("PUT", "/api/apps/discord".into(), r#"{"channel":"chat"}"#),
                     ("POST", "/api/channels/mic/eq/preset/Voz clara".into(), ""),
                     ("PATCH", "/api/mic".into(), r#"{"muted":true}"#),
@@ -820,13 +868,13 @@ fn api_card(ui: &mut Ui, s: &Settings) {
                 ] {
                     ui.horizontal(|ui| {
                         let color = match method {
-                            "GET" => OK,
-                            "POST" => WARN,
-                            _ => ACCENT,
+                            "GET" => pal().ok,
+                            "POST" => pal().warn,
+                            _ => pal().accent,
                         };
                         ui.add_sized([52.0, 16.0], egui::Label::new(RichText::new(method).monospace().color(color)));
-                        ui.label(RichText::new(path).monospace().color(TEXT));
-                        ui.label(RichText::new(body).monospace().color(TEXT_3));
+                        ui.label(RichText::new(path).monospace().color(pal().text));
+                        ui.label(RichText::new(body).monospace().color(pal().text_3));
                     });
                 }
             });

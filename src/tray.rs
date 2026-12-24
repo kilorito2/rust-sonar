@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows::Win32::UI::Shell::{NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -50,6 +50,23 @@ pub fn remove() {
             let _ = Shell_NotifyIconW(NIM_DELETE, &icon_data(HWND(raw as *mut _)));
         }
     }
+}
+
+/// Notificación de Windows desde el icono (al hacer clic se abre la ventana). Devuelve si se pudo
+/// mandar.
+pub fn notify(title: &str, text: &str) -> bool {
+    let raw = TRAY_HWND.load(Ordering::Acquire);
+    if raw == 0 {
+        return false;
+    }
+    let mut data = icon_data(HWND(raw as *mut _));
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    // Se deja siempre el cero final.
+    let (t, i) = (data.szInfoTitle.len() - 1, data.szInfo.len() - 1);
+    data.szInfoTitle[..t].iter_mut().zip(title.encode_utf16()).for_each(|(d, c)| *d = c);
+    data.szInfo[..i].iter_mut().zip(text.encode_utf16()).for_each(|(d, c)| *d = c);
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
 }
 
 fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
@@ -120,7 +137,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     unsafe {
         if msg == WM_TRAY {
             match lparam.0 as u32 {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => system::open_ui(),
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => system::open_ui(),
                 WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
                 _ => {}
             }

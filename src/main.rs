@@ -12,6 +12,7 @@ mod config;
 mod dsp;
 mod hotkeys;
 mod overlay;
+mod priority;
 mod remote;
 mod sonar_import;
 mod state;
@@ -19,12 +20,16 @@ mod system;
 mod tray;
 mod ui;
 mod uninstall;
+mod updates;
 mod virtual_devices;
 
 use state::Shared;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+
+/// Lo lanza el instalador al terminar: guarda el tema elegido (`--set-theme glass|dark|light`).
+const SET_THEME_FLAG: &str = "--set-theme";
 
 /// Deja Windows como estaba (dispositivos, nombres, predeterminados) antes de desinstalar.
 const UNINSTALL_FLAG: &str = "--uninstall-cleanup";
@@ -48,6 +53,10 @@ fn main() -> eframe::Result {
     if args.get(1).map(String::as_str) == Some(system::SETUP_DEVICES_FLAG) {
         std::process::exit(virtual_devices::setup_devices_cli());
     }
+    if args.get(1).map(String::as_str) == Some(SET_THEME_FLAG) {
+        let Some(theme) = args.get(2).and_then(|id| ui::palette::Theme::from_id(id)) else { std::process::exit(2) };
+        std::process::exit(set_theme(theme).is_err() as i32);
+    }
     if args.get(1).map(String::as_str) == Some(system::UI_FLAG) {
         return run_ui();
     }
@@ -63,6 +72,22 @@ fn main() -> eframe::Result {
     Ok(())
 }
 
+/// Con el motor en marcha se lo pide a él: si solo se cambiara el archivo, lo sobrescribiría.
+fn set_theme(theme: ui::palette::Theme) -> anyhow::Result<()> {
+    let body = format!(r#"{{"theme":"{}"}}"#, theme.id());
+    let mut tries = 0;
+    // Recién arrancado, el motor tarda un poco en atender; y puede estar cerrándose.
+    while system::engine_running() {
+        match ui::client::Http::new(config::Settings::load().api_port).request("PUT", "/api/theme", Some(body.as_bytes())) {
+            Ok(_) => return Ok(()),
+            Err(e) if tries == 10 => return Err(e.into()),
+            Err(_) => tries += 1,
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    config::Settings::save_theme(theme)
+}
+
 /// Motor: audio, enrutado, micro, API y bandeja, sin ventana ni gráficos. Es lo que queda en
 /// marcha en la bandeja; la ventana es otro proceso (`run_ui`) que solo existe mientras se usa.
 fn run_engine(start_hidden: bool) {
@@ -74,6 +99,7 @@ fn run_engine(start_hidden: bool) {
     let icon = app_icon();
     tray::spawn(shared.clone(), icon.rgba.clone(), icon.width);
     overlay::spawn(shared.clone());
+    updates::spawn(shared.clone());
 
     // Recién instalado (y reiniciado): si ya hay cables virtuales y nada asignado, se configura solo.
     let first = shared.clone();
