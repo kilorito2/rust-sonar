@@ -11,7 +11,7 @@
 //!
 //! Lógica pura (sin Windows) para poder probarla con tests.
 
-use crate::config::{Channel, Settings};
+use crate::config::{Channel, PriorityList, Settings};
 use crate::state::DeviceInfo;
 
 /// Funciones que necesitan un dispositivo virtual: los 4 canales y el micrófono.
@@ -222,6 +222,16 @@ pub fn pick_real(devices: &[DeviceInfo], assigned: &[String], preferred: Option<
         .map(|d| d.id.clone())
 }
 
+/// El primero de una lista de prioridad que esté conectado y sea real; si no hay, uno cualquiera real.
+pub fn pick_listed(devices: &[DeviceInfo], assigned: &[String], list: &[Option<String>]) -> Option<String> {
+    first_connected(devices, assigned, list).or_else(|| pick_real(devices, assigned, None))
+}
+
+fn first_connected(devices: &[DeviceInfo], assigned: &[String], list: &[Option<String>]) -> Option<String> {
+    let real = |id: &&String| !assigned.contains(id) && devices.iter().any(|d| &d.id == *id && !is_virtual_cable(&d.name));
+    list.iter().flatten().find(real).cloned()
+}
+
 /// Configuración en un clic: reparte los dispositivos virtuales, elige auriculares y micro reales y
 /// activa el micro si tiene cable. `default_out` / `default_in` son los predeterminados actuales de
 /// Windows (se respetan si son dispositivos reales). Devuelve un resumen legible.
@@ -240,9 +250,13 @@ pub fn auto_setup(
     s.sink_device = None;
     let assigned = s.virtual_device_ids();
 
-    let keep = s.output_device.as_deref().or(default_out);
-    s.output_device = pick_real(outputs, &assigned, keep);
-    let Some(headphones) = s.output_device.clone() else {
+    // Si algo de tu lista está conectado, la lista se respeta tal cual (aunque falte el preferido).
+    let headphones = first_connected(outputs, &assigned, &s.priority(PriorityList::Output)).or_else(|| {
+        let id = pick_real(outputs, &assigned, default_out)?;
+        s.prefer(PriorityList::Output, Some(id.clone()));
+        Some(id)
+    });
+    let Some(headphones) = headphones else {
         return Err(tr!("No encuentro unos auriculares o altavoces reales por los que sacar el sonido.", "Can't find real headphones or speakers to play sound through.").into());
     };
     s.manage_defaults = true;
@@ -266,9 +280,14 @@ pub fn auto_setup(
     let channels = Channel::ALL.iter().filter(|ch| s.channel(**ch).device.is_some()).count();
     let mut summary = trf!("{channels} de 4 canales con dispositivo virtual", "{channels} of 4 channels with a virtual device");
     if s.mic.output_device.is_some() {
-        let keep = s.mic.input_device.as_deref().or(default_in);
-        s.mic.input_device = pick_real(inputs, &[], keep);
-        if s.mic.input_device.is_some() {
+        let mut mic = first_connected(inputs, &[], &s.priority(PriorityList::Mic));
+        if mic.is_none() {
+            mic = pick_real(inputs, &[], default_in);
+            if mic.is_some() {
+                s.prefer(PriorityList::Mic, mic.clone());
+            }
+        }
+        if mic.is_some() {
             s.mic.enabled = true;
             summary.push_str(tr!(", micrófono virtual activado", ", virtual microphone on"));
         }
@@ -299,13 +318,16 @@ pub fn rename_plan(s: &Settings, outputs: &[DeviceInfo], inputs: &[DeviceInfo]) 
 pub fn hide_plan(s: &Settings, outputs: &[DeviceInfo], inputs: &[DeviceInfo]) -> Vec<String> {
     let mut keep = s.virtual_device_ids();
     keep.extend(virtual_mic_input(s, outputs, inputs));
+    // El de la retransmisión se conserva aunque el modo streamer esté apagado ahora.
+    keep.extend(s.streamer.device.clone());
     // Si la retransmisión sale por un cable virtual, OBS la captura por su pareja de entrada.
     let stream_out = s.streamer.device.as_ref().and_then(|id| outputs.iter().find(|d| &d.id == id));
     keep.extend(stream_out.and_then(|d| paired_input(d, inputs)).map(|d| d.id.clone()));
     keep.extend(outputs.iter().filter(|d| !is_virtual_cable(&d.name)).map(|d| d.id.clone()));
-    let real_mic = s.mic.input_device.as_ref().filter(|id| inputs.iter().any(|d| &d.id == *id && !is_virtual_cable(&d.name)));
-    match real_mic {
-        Some(id) => keep.push(id.clone()),
+    // Los micros de reserva también: ocultos no podrían usarse cuando falte el principal.
+    let mics = s.priority(PriorityList::Mic);
+    match first_connected(inputs, &[], &mics) {
+        Some(_) => keep.extend(mics.into_iter().flatten()),
         None => keep.extend(inputs.iter().filter(|d| !is_virtual_cable(&d.name)).map(|d| d.id.clone())),
     }
     outputs.iter().chain(inputs).filter(|d| !keep.contains(&d.id)).map(|d| d.id.clone()).collect()
@@ -393,14 +415,14 @@ pub fn uninstall_cleanup() -> usize {
     let outputs = wasapi::list_devices(eRender).unwrap_or_default();
     let inputs = wasapi::list_devices(eCapture).unwrap_or_default();
     let virtual_ids = s.virtual_device_ids();
-    if let Some(real) = pick_real(&outputs, &virtual_ids, s.output_device.as_deref()) {
+    if let Some(real) = pick_listed(&outputs, &virtual_ids, &s.priority(PriorityList::Output)) {
         for role in routing::ALL_ROLES {
             if wasapi::default_device_id(eRender, role).is_some_and(|id| virtual_ids.contains(&id)) {
                 check("salida predeterminada", routing::set_default_device(&real, &[role]));
             }
         }
     }
-    if let (Some(virt), Some(real)) = (virtual_mic_input(&s, &outputs, &inputs), pick_real(&inputs, &[], s.mic.input_device.as_deref())) {
+    if let (Some(virt), Some(real)) = (virtual_mic_input(&s, &outputs, &inputs), pick_listed(&inputs, &[], &s.priority(PriorityList::Mic))) {
         for role in routing::ALL_ROLES {
             if wasapi::default_device_id(eCapture, role).as_deref() == Some(virt.as_str()) {
                 check("micrófono predeterminado", routing::set_default_device(&real, &[role]));
@@ -496,10 +518,14 @@ pub fn complete_setup(shared: &crate::state::Shared) -> anyhow::Result<Option<St
     }
     let mic_is_new = new.iter().any(|(role, _)| *role == Role::Mic);
     if mic_is_new {
-        if next.mic.input_device.as_ref().is_none_or(|id| !inputs.iter().any(|d| &d.id == id)) {
-            next.mic.input_device = pick_real(&inputs, &[], None);
+        let mut mic = first_connected(&inputs, &[], &next.priority(PriorityList::Mic));
+        if mic.is_none() {
+            mic = pick_real(&inputs, &[], None);
+            if mic.is_some() {
+                next.prefer(PriorityList::Mic, mic.clone());
+            }
         }
-        next.mic.enabled = next.mic.input_device.is_some();
+        next.mic.enabled = mic.is_some();
     }
 
     // En Windows: mostrar los que estaban ocultos (y la entrada del cable del micro) y, si ya se
@@ -528,7 +554,7 @@ pub fn complete_setup(shared: &crate::state::Shared) -> anyhow::Result<Option<St
         for role in Role::ALL {
             role.set(cfg, role.get(&next));
         }
-        cfg.mic.input_device = next.mic.input_device.clone();
+        cfg.set_priority(PriorityList::Mic, next.priority(PriorityList::Mic));
         cfg.mic.enabled = next.mic.enabled;
         cfg.renamed_devices = next.renamed_devices.clone();
         cfg.hidden_devices = next.hidden_devices.clone();
@@ -619,6 +645,10 @@ mod tests {
         let mut hide = hide_plan(&s, &outs, &ins);
         hide.sort();
         assert_eq!(hide, ["c16", "hifi-out", "mic-hs", "ss", "vm-b1", "vm3"]);
+        // Los de la lista de prioridad tampoco se ocultan.
+        s.mic.input_fallbacks = vec!["mic-hs".into()];
+        assert!(!hide_plan(&s, &outs, &ins).iter().any(|id| id.starts_with("mic-")));
+        s.mic.input_fallbacks.clear();
         // Sin micro elegido no se oculta ningún micro real.
         s.mic.input_device = None;
         assert!(!hide_plan(&s, &outs, &ins).iter().any(|id| id.starts_with("mic-")));
@@ -766,6 +796,19 @@ mod tests {
         auto_setup(&mut s, &steelseries_outputs(), &steelseries_inputs(), Some("hd"), Some("mic-hd")).unwrap();
         assert_eq!(s.output_device.as_deref(), Some("hd"));
         assert_eq!(s.mic.input_device.as_deref(), Some("mic-hd"));
+    }
+
+    #[test]
+    fn auto_setup_keeps_your_priority_lists() {
+        let l = |v: &[&str]| v.iter().map(|s| Some(s.to_string())).collect::<Vec<_>>();
+        let mut s = Settings::default();
+        s.set_priority(PriorityList::Output, l(&["desenchufados", "hd"]));
+        s.set_priority(PriorityList::Mic, l(&["desenchufado"]));
+        auto_setup(&mut s, &steelseries_outputs(), &steelseries_inputs(), Some("hs"), Some("mic-hd")).unwrap();
+        assert_eq!(s.priority(PriorityList::Output), l(&["desenchufados", "hd"]));
+        assert_eq!(s.priority(PriorityList::Mic), l(&["mic-hd"]), "sin nada conectado de la lista, elige uno");
+        assert!(s.mic.enabled);
+        assert_eq!(pick_listed(&steelseries_outputs(), &s.virtual_device_ids(), &l(&["game", "hd"])).as_deref(), Some("hd"));
     }
 
     #[test]

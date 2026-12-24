@@ -1,5 +1,6 @@
 //! Configuración persistente (se guarda como JSON en %APPDATA%\RustSonar\config.json).
 
+use crate::ui::palette::Theme;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -278,6 +279,8 @@ pub struct ChannelSettings {
     pub smart_loudness: Loudness,
     /// Audio espacial.
     pub surround: SpatialSettings,
+    /// Salidas propias del canal, por orden de preferencia (IDs WASAPI). Vacío = la salida general.
+    pub outputs: Vec<String>,
 }
 
 /// Carácter del volumen inteligente.
@@ -375,6 +378,7 @@ impl Default for ChannelSettings {
             smart_level: 0.0,
             smart_loudness: Loudness::Balanced,
             surround: SpatialSettings::default(),
+            outputs: Vec::new(),
         }
     }
 }
@@ -458,6 +462,8 @@ pub struct MicSettings {
     pub enabled: bool,
     /// ID WASAPI del micrófono (None = predeterminado de Windows).
     pub input_device: Option<String>,
+    /// Micros de reserva, por orden: se usa el primero conectado si falta `input_device`.
+    pub input_fallbacks: Vec<String>,
     /// Dispositivo donde se envía el micro procesado (p. ej. "CABLE Input" de VB-Cable).
     pub output_device: Option<String>,
     pub gain_db: f32,
@@ -477,6 +483,9 @@ pub struct MicSettings {
     pub eq: EqSettings,
     /// Compresor de voz: iguala el nivel entre hablar bajo y alto.
     pub compressor: bool,
+    /// Limitador: tu voz nunca pasa de `limiter_db` (gritos, risas, golpes al micro).
+    pub limiter: bool,
+    pub limiter_db: f32,
     /// Escucharte a ti mismo por los auriculares (para probar cómo suenas).
     pub monitor: bool,
     pub monitor_volume: f32,
@@ -487,6 +496,7 @@ impl Default for MicSettings {
         Self {
             enabled: false,
             input_device: None,
+            input_fallbacks: Vec::new(),
             output_device: None,
             gain_db: 0.0,
             volume: 1.0,
@@ -500,9 +510,33 @@ impl Default for MicSettings {
             gate_release_ms: 150.0,
             eq: EqSettings::flat(),
             compressor: false,
+            limiter: false,
+            limiter_db: -6.0,
             monitor: false,
             monitor_volume: 0.7,
         }
+    }
+}
+
+/// Bajar el juego mientras alguien habla por Chat (solo en la mezcla personal).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DuckingSettings {
+    pub enabled: bool,
+    /// Cuánto baja, en dB (positivo).
+    pub amount_db: f32,
+    /// Bajar también Media.
+    pub media: bool,
+}
+
+impl DuckingSettings {
+    pub const MIN_DB: f32 = 3.0;
+    pub const MAX_DB: f32 = 24.0;
+}
+
+impl Default for DuckingSettings {
+    fn default() -> Self {
+        Self { enabled: false, amount_db: 10.0, media: false }
     }
 }
 
@@ -802,6 +836,15 @@ impl Default for OverlaySettings {
 pub struct Settings {
     /// ID WASAPI de los auriculares (None = predeterminado de comunicaciones/consola).
     pub output_device: Option<String>,
+    /// Salidas de reserva, por orden: se usa la primera conectada si falta `output_device`.
+    pub output_fallbacks: Vec<String>,
+    /// Último nombre visto de cada dispositivo de las listas (id -> nombre): para enseñarlo cuando no
+    /// está conectado y para reconocerlo si vuelve por otro puerto USB, que le cambia el ID.
+    pub device_names: BTreeMap<String, String>,
+    /// Cada canal elige su salida por su cuenta. Apagado, todos van por la general (`outputs_linked`).
+    pub outputs_split: bool,
+    /// Salidas que tenía cada canal al unirlas, para devolvérselas al separarlas.
+    pub split_memory: [Vec<String>; 4],
     pub master_volume: f32,
     pub master_muted: bool,
     pub chatmix_enabled: bool,
@@ -839,6 +882,8 @@ pub struct Settings {
     pub renamed_devices: BTreeMap<String, String>,
     /// Idioma de la interfaz (Auto = el de Windows).
     pub language: crate::i18n::Language,
+    /// Colores de la ventana y del aviso en pantalla.
+    pub theme: Theme,
     /// Atajos de teclado globales para silenciar o activar el micro y las salidas.
     pub hotkeys: Hotkeys,
     /// Aviso en pantalla al silenciar o activar algo.
@@ -860,6 +905,57 @@ pub struct Settings {
     pub remote_token: Option<String>,
     /// Adaptador de red elegido para el QR y el mDNS (None = automático).
     pub remote_iface: Option<String>,
+    /// Bajar el juego cuando alguien habla.
+    pub ducking: DuckingSettings,
+    /// Preguntar a GitHub si hay una versión nueva.
+    pub check_updates: bool,
+    /// Última versión anunciada con una notificación de Windows (se anuncia una vez).
+    pub update_notified: Option<String>,
+    /// Versión cuyo aviso se ha cerrado en la ventana.
+    pub update_dismissed: Option<String>,
+}
+
+// A mano porque `palette` se comparte con el instalador, que no usa serde. Un nombre desconocido (de una
+// versión más nueva) no debe echar a perder el resto de la configuración.
+impl Serialize for Theme {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> Deserialize<'de> for Theme {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(v.as_str().and_then(Theme::from_id).unwrap_or_default())
+    }
+}
+
+/// Una de las listas de prioridad de dispositivos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PriorityList {
+    /// Salida general (tus auriculares).
+    Output,
+    /// Micrófono físico.
+    Mic,
+    /// Salida propia de un canal.
+    Channel(Channel),
+}
+
+impl PriorityList {
+    pub const ALL: [Self; 6] =
+        [Self::Output, Self::Mic, Self::Channel(Channel::Game), Self::Channel(Channel::Chat), Self::Channel(Channel::Media), Self::Channel(Channel::Aux)];
+
+    /// Nombre en la API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Output => "output",
+            Self::Mic => "mic",
+            Self::Channel(Channel::Game) => "game",
+            Self::Channel(Channel::Chat) => "chat",
+            Self::Channel(Channel::Media) => "media",
+            Self::Channel(Channel::Aux) => "aux",
+        }
+    }
 }
 
 pub const DEFAULT_IGNORED: [&str; 4] = ["audiodg", "steelseriessonar", "steelseriesgg", "rust_sonar"];
@@ -868,6 +964,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             output_device: None,
+            output_fallbacks: Vec::new(),
+            device_names: BTreeMap::new(),
+            outputs_split: false,
+            split_memory: Default::default(),
             master_volume: 1.0,
             master_muted: false,
             chatmix_enabled: true,
@@ -888,6 +988,7 @@ impl Default for Settings {
             auto_setup_done: false,
             renamed_devices: BTreeMap::new(),
             language: crate::i18n::Language::Auto,
+            theme: Theme::default(),
             hotkeys: Hotkeys::default(),
             overlay: OverlaySettings::default(),
             streamer: StreamerSettings::default(),
@@ -897,6 +998,10 @@ impl Default for Settings {
             remote_port: 7879,
             remote_token: None,
             remote_iface: None,
+            ducking: DuckingSettings::default(),
+            check_updates: true,
+            update_notified: None,
+            update_dismissed: None,
         }
     }
 }
@@ -988,13 +1093,116 @@ impl Settings {
     }
 
     /// IDs de todos los dispositivos que no son la salida real (canales, envío del micro, salida
-    /// silenciosa y salida de la retransmisión).
+    /// silenciosa y salida de la retransmisión). La de la retransmisión solo cuenta con el modo
+    /// streamer activado: apagado no suena nada por ella y puede ser tu salida normal.
     pub fn virtual_device_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.channels.iter().filter_map(|c| c.device.clone()).collect();
         ids.extend(self.mic.output_device.clone());
         ids.extend(self.sink_device.clone());
-        ids.extend(self.streamer.device.clone());
+        if self.streamer.enabled {
+            ids.extend(self.streamer.device.clone());
+        }
         ids
+    }
+
+    /// La lista en orden. `None` (solo en cabeza) es «Predeterminado de Windows»; la de un canal sin
+    /// salida propia está vacía.
+    pub fn priority(&self, list: PriorityList) -> Vec<Option<String>> {
+        let with_first = |first: &Option<String>, rest: &[String]| std::iter::once(first.clone()).chain(rest.iter().cloned().map(Some)).collect();
+        let mut l: Vec<Option<String>> = match list {
+            PriorityList::Output => with_first(&self.output_device, &self.output_fallbacks),
+            PriorityList::Mic => with_first(&self.mic.input_device, &self.mic.input_fallbacks),
+            PriorityList::Channel(ch) => self.channel(ch).outputs.iter().cloned().map(Some).collect(),
+        };
+        crate::priority::normalize(&mut l);
+        l
+    }
+
+    pub fn set_priority(&mut self, list: PriorityList, mut l: Vec<Option<String>>) {
+        crate::priority::normalize(&mut l);
+        let mut rest: Vec<String> = l.iter().skip(1).flatten().cloned().collect();
+        let first = l.into_iter().next().flatten();
+        match list {
+            PriorityList::Output => (self.output_device, self.output_fallbacks) = (first, rest),
+            PriorityList::Mic => (self.mic.input_device, self.mic.input_fallbacks) = (first, rest),
+            PriorityList::Channel(ch) => {
+                rest.splice(0..0, first);
+                self.channel_mut(ch).outputs = rest;
+            }
+        }
+    }
+
+    /// Elegir en un desplegable: pasa a ser la primera opción. Con reservas, la que estaba baja un
+    /// puesto en vez de perderse.
+    pub fn prefer(&mut self, list: PriorityList, id: Option<String>) {
+        let mut l = self.priority(list);
+        if l.len() > 1 {
+            l.insert(0, id);
+        } else {
+            l = vec![id];
+        }
+        self.set_priority(list, l);
+    }
+
+    /// ¿Van todos los canales juntos por la salida general? Uno con salida propia ya los separa, se
+    /// haya puesto desde donde se haya puesto (su pestaña, la API o una versión anterior).
+    pub fn outputs_linked(&self) -> bool {
+        !self.outputs_split && self.channels.iter().all(|c| c.outputs.is_empty())
+    }
+
+    /// Unir o separar las salidas. Al unir se guardan las de cada canal y al separar se recuperan.
+    pub fn link_outputs(&mut self, linked: bool) {
+        if linked == self.outputs_linked() {
+            return;
+        }
+        self.outputs_split = !linked;
+        for (c, saved) in self.channels.iter_mut().zip(&mut self.split_memory) {
+            if linked {
+                *saved = std::mem::take(&mut c.outputs);
+            } else {
+                c.outputs = std::mem::take(saved);
+            }
+        }
+    }
+
+    /// Elegir la salida desde la tira de un canal: unidas, cambia la de todos; separadas, solo la suya
+    /// (None = la general).
+    pub fn choose_channel_output(&mut self, ch: Channel, id: Option<String>) {
+        if self.outputs_linked() {
+            self.prefer(PriorityList::Output, id);
+            return;
+        }
+        // Al quitar la última salida propia no deben volver a unirse solas.
+        self.outputs_split = true;
+        match id {
+            Some(id) => self.prefer(PriorityList::Channel(ch), Some(id)),
+            None => self.set_priority(PriorityList::Channel(ch), Vec::new()),
+        }
+    }
+
+    /// Lo que el motor necesita para elegir dispositivo. `forbidden`: los que nunca valen.
+    pub fn wish(&self, list: PriorityList, forbidden: Vec<String>) -> crate::priority::Wish {
+        let l = self.priority(list);
+        let auto = l.first().is_some_and(Option::is_none);
+        let order: Vec<String> = l.into_iter().flatten().collect();
+        let names = order.iter().filter_map(|id| Some((id.clone(), self.device_names.get(id)?.clone()))).collect();
+        crate::priority::Wish { auto, order, forbidden, names }
+    }
+
+    /// `device_names` al día: nombres actuales de lo conectado, los recordados del resto y nada que ya
+    /// no esté en ninguna lista.
+    pub fn known_names(&self, devices: &crate::state::Devices) -> BTreeMap<String, String> {
+        PriorityList::ALL
+            .iter()
+            .flat_map(|l| self.priority(*l))
+            .flatten()
+            .chain(self.split_memory.iter().flatten().cloned())
+            .filter_map(|id| {
+                let now = devices.outputs.iter().chain(&devices.inputs).find(|d| d.id == id).map(|d| &d.name);
+                let name = now.or_else(|| self.device_names.get(&id))?.clone();
+                Some((id, name))
+            })
+            .collect()
     }
 
     /// Problemas de configuración de los dispositivos virtuales (para avisar en la UI).
@@ -1007,8 +1215,9 @@ impl Settings {
                 break;
             }
         }
-        if let Some(out_dev) = &self.output_device {
-            if ids.contains(out_dev) {
+        {
+            let own = self.channels.iter().flat_map(|c| &c.outputs);
+            if self.output_device.iter().chain(&self.output_fallbacks).chain(own).any(|id| ids.contains(id)) {
                 out.push(tr!("La salida (auriculares) no puede ser un dispositivo virtual, la salida silenciosa ni la de retransmisión.", "The output (headphones) can't be a virtual device, the silent output or the stream output.").into());
             }
         }
@@ -1072,15 +1281,43 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        std::fs::read_to_string(Self::path())
-            .ok()
-            // Un editor de Windows (o PowerShell 5) puede guardarlo con BOM: no es motivo para perder la configuración.
-            .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
+        Self::load_from(&Self::path())
+    }
+
+    /// Si el archivo está dañado se empieza con los valores por defecto, pero antes se guarda una
+    /// copia al lado: el siguiente guardado lo sobrescribiría.
+    fn load_from(path: &std::path::Path) -> Settings {
+        Self::try_load(path).unwrap_or_else(|e| {
+            eprintln!("[config] {}: {e:#}", path.display());
+            let _ = std::fs::copy(path, path.with_extension("json.bak"));
+            Settings::default()
+        })
+    }
+
+    /// Error si el archivo existe pero no se puede leer; sin archivo, los valores por defecto.
+    fn try_load(path: &std::path::Path) -> anyhow::Result<Settings> {
+        let text = match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+            r => r?,
+        };
+        // Un editor de Windows (o PowerShell 5) puede guardarlo con BOM: no es motivo para perder la configuración.
+        Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?)
+    }
+
+    /// Cambia solo el tema en el archivo (con la app cerrada). No toca un archivo que no entiende.
+    pub fn save_theme(theme: Theme) -> anyhow::Result<()> {
+        Self::save_theme_to(&Self::path(), theme)
+    }
+
+    fn save_theme_to(path: &std::path::Path, theme: Theme) -> anyhow::Result<()> {
+        Settings { theme, ..Self::try_load(path)? }.save_to(path)
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+
+    fn save_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -1095,6 +1332,42 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_is_saved_by_name_and_tolerates_missing_or_unknown_ones() {
+        for t in Theme::ALL {
+            let json = serde_json::to_string_pretty(&Settings { theme: t, ..Default::default() }).unwrap();
+            // El instalador busca este texto tal cual para saber qué tema hay puesto.
+            assert!(json.contains(&format!("\"theme\": \"{}\"", t.id())));
+            assert_eq!(serde_json::from_str::<Settings>(&json).unwrap().theme, t);
+        }
+        let read = |json| serde_json::from_str::<Settings>(json).unwrap();
+        assert_eq!(read(r#"{"api_port":9000}"#).theme, Theme::Glass);
+        let s = read(r#"{"api_port":9000,"theme":"neon"}"#);
+        assert_eq!((s.theme, s.api_port), (Theme::Glass, 9000));
+        assert_eq!(read(r#"{"api_port":9000,"theme":null}"#).api_port, 9000);
+    }
+
+    #[test]
+    fn saving_the_theme_keeps_the_rest_and_a_damaged_file_is_not_lost() {
+        let dir = std::env::temp_dir().join(format!("rust-sonar-test-{}", std::process::id()));
+        let path = dir.join("config.json");
+        // Recién instalado: ni archivo ni carpeta.
+        Settings::save_theme_to(&path, Theme::Light).unwrap();
+        assert_eq!(Settings::load_from(&path), Settings { theme: Theme::Light, ..Default::default() });
+        // Actualización: solo cambia el tema.
+        let mine = Settings { master_volume: 0.3, api_port: 9000, ..Default::default() };
+        mine.save_to(&path).unwrap();
+        Settings::save_theme_to(&path, Theme::Dark).unwrap();
+        assert_eq!(Settings::load_from(&path), Settings { theme: Theme::Dark, ..mine });
+        // Dañado: el instalador no lo pisa y la app deja una copia.
+        std::fs::write(&path, "{ a medias").unwrap();
+        assert!(Settings::save_theme_to(&path, Theme::Light).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ a medias");
+        assert_eq!(Settings::load_from(&path), Settings::default());
+        assert_eq!(std::fs::read_to_string(dir.join("config.json.bak")).unwrap(), "{ a medias");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn chatmix_center_keeps_both() {
@@ -1164,6 +1437,16 @@ mod tests {
         s.output_device = Some("B".into());
         assert_eq!(s.virtual_device_problems().len(), 1);
         assert_eq!(s.virtual_device_ids(), vec!["A".to_string(), "B".to_string()]);
+    }
+
+    #[test]
+    fn stream_device_only_conflicts_with_streamer_mode_on() {
+        let mut s = Settings { output_device: Some("hd".into()), ..Default::default() };
+        s.streamer.device = Some("hd".into());
+        assert!(s.virtual_device_problems().is_empty());
+        assert!(s.virtual_device_ids().is_empty(), "el motor debe poder abrir la salida");
+        s.streamer.enabled = true;
+        assert_eq!(s.virtual_device_problems().len(), 1);
     }
 
     #[test]
@@ -1249,6 +1532,91 @@ mod tests {
         assert_eq!(s.remote_iface, None);
         assert_eq!(s.api_port, 7878);
         assert!(s.streamer.enabled);
+    }
+
+    #[test]
+    fn old_config_without_priority_or_limiter_loads() {
+        let json = r#"{"output_device":"hs","mic":{"input_device":"m","compressor":true},"channels":[{"volume":0.5},{},{},{}]}"#;
+        let s: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(s.priority(PriorityList::Output), [Some("hs".to_string())]);
+        assert_eq!(s.priority(PriorityList::Mic), [Some("m".to_string())]);
+        assert!(PriorityList::ALL[2..].iter().all(|l| s.priority(*l).is_empty()), "cada canal sigue en la salida general");
+        assert!(!s.mic.limiter && s.mic.limiter_db == -6.0);
+        assert_eq!(Settings::default().priority(PriorityList::Output), [None]);
+    }
+
+    #[test]
+    fn priority_lists_roundtrip_and_choosing_moves_to_the_top() {
+        let l = |v: &[&str]| v.iter().map(|s| (!s.is_empty()).then(|| s.to_string())).collect::<Vec<_>>();
+        for list in PriorityList::ALL {
+            let mut s = Settings::default();
+            s.set_priority(list, l(&["a", "b", "a", "c"]));
+            assert_eq!(s.priority(list), l(&["a", "b", "c"]), "{list:?}");
+            let s2: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+            assert_eq!(s, s2);
+            assert!(PriorityList::ALL.iter().filter(|o| **o != list).all(|o| s.priority(*o).iter().all(Option::is_none)), "no toca las demás");
+        }
+        let mut s = Settings::default();
+        s.prefer(PriorityList::Output, Some("a".into()));
+        s.prefer(PriorityList::Output, Some("b".into()));
+        assert_eq!(s.priority(PriorityList::Output), l(&["b"]), "sin reservas solo se cambia");
+        s.output_fallbacks = vec!["c".into()];
+        s.prefer(PriorityList::Output, Some("c".into()));
+        assert_eq!(s.priority(PriorityList::Output), l(&["c", "b"]));
+        s.prefer(PriorityList::Output, None);
+        assert_eq!(s.priority(PriorityList::Output), l(&["", "c", "b"]));
+        s.prefer(PriorityList::Output, Some("b".into()));
+        assert_eq!(s.priority(PriorityList::Output), l(&["b", "c"]));
+    }
+
+    #[test]
+    fn linked_outputs_move_together_and_split_ones_do_not() {
+        let mut s = Settings::default();
+        assert!(s.outputs_linked(), "de fábrica, juntas");
+        s.choose_channel_output(Channel::Chat, Some("a".into()));
+        assert_eq!(s.output_device.as_deref(), Some("a"));
+        assert!(s.channels.iter().all(|c| c.outputs.is_empty()));
+
+        s.link_outputs(false);
+        assert!(!s.outputs_linked(), "separadas aunque aún vayan todas a la misma");
+        s.choose_channel_output(Channel::Media, Some("b".into()));
+        assert_eq!(s.output_device.as_deref(), Some("a"), "las demás no se mueven");
+        assert_eq!(s.channel(Channel::Media).outputs, ["b"]);
+
+        // Unir y volver a separar devuelve lo de cada una, también tras guardar y cargar.
+        s.link_outputs(true);
+        s.link_outputs(true);
+        assert!(s.outputs_linked() && s.channel(Channel::Media).outputs.is_empty());
+        s.device_names.insert("b".into(), "Altavoces".into());
+        assert_eq!(s.known_names(&crate::state::Devices::default()).len(), 1, "se recuerda el nombre de lo guardado");
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        s.link_outputs(false);
+        assert_eq!(s.channel(Channel::Media).outputs, ["b"]);
+
+        // Devolver la última a la general no las une.
+        s.choose_channel_output(Channel::Media, None);
+        assert!(s.channel(Channel::Media).outputs.is_empty() && !s.outputs_linked());
+
+        // Configuración de la 0.5.0 con un canal por su cuenta: aparece separada y no pierde nada.
+        let old = r#"{"channels":[{},{},{"outputs":["b"]},{}]}"#;
+        let mut s: Settings = serde_json::from_str(old).unwrap();
+        assert!(!s.outputs_linked());
+        s.choose_channel_output(Channel::Media, None);
+        assert!(!s.outputs_linked());
+    }
+
+    #[test]
+    fn device_names_are_remembered_while_unplugged() {
+        use crate::state::{DeviceInfo, Devices};
+        let dev = |id: &str, name: &str| DeviceInfo { id: id.into(), name: name.into() };
+        let mut s = Settings { output_device: Some("hs".into()), output_fallbacks: vec!["spk".into()], ..Default::default() };
+        s.device_names = s.known_names(&Devices { outputs: vec![dev("hs", "Cascos"), dev("spk", "Altavoces"), dev("x", "Otro")], inputs: vec![] });
+        assert_eq!(s.device_names.len(), 2);
+        s.device_names = s.known_names(&Devices { outputs: vec![dev("spk", "Altavoces nuevos")], inputs: vec![] });
+        assert_eq!((s.device_names["hs"].as_str(), s.device_names["spk"].as_str()), ("Cascos", "Altavoces nuevos"));
+        assert_eq!(s.wish(PriorityList::Output, vec![]).names.len(), 2);
+        s.output_fallbacks.clear();
+        assert_eq!(s.known_names(&Devices::default()).len(), 1, "lo que ya no está en ninguna lista se olvida");
     }
 
     #[test]

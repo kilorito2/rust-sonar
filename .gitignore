@@ -5,3 +5,6 @@
 /docs/analisis-interfaz.md
 # Caché de Python (scripts de installer/ y mobile/tool/)
 __pycache__/
+/installer/ui/target
+# Informes de trabajo (no se publican)
+/docs/informe-*.md

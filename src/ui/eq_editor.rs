@@ -45,13 +45,13 @@ pub fn eq_editor(ui: &mut Ui, state: &mut EqUiState, s: &mut Settings, t: EqTarg
     card(ui, None, false, |ui| {
         // Cabecera
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icons::EQUALIZER).font(theme::icon(18.0)).color(TEXT_2));
+            ui.label(RichText::new(icons::EQUALIZER).font(theme::icon(18.0)).color(pal().text_2));
             ui.label(RichText::new(tr!("Ecualizador", "Equalizer")).font(semibold(15.0)));
             ui.add_space(4.0);
             widgets::pill(ui, t.label(), color);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 toggle(ui, &mut s.eq_for_mut(t).enabled);
-                ui.label(RichText::new(tr!("Activado", "Enabled")).size(12.5).color(TEXT_2));
+                ui.label(RichText::new(tr!("Activado", "Enabled")).size(12.5).color(pal().text_2));
             });
         });
         ui.add_space(8.0);
@@ -78,7 +78,7 @@ pub fn eq_editor(ui: &mut Ui, state: &mut EqUiState, s: &mut Settings, t: EqTarg
             let w = ((ui.available_width() - 3.0 * 150.0) / 3.0).clamp(90.0, 260.0);
             ui.spacing_mut().slider_width = w;
             for (label, value) in [(tr!("Graves", "Bass"), &mut tone.bass_db), (tr!("Voz", "Voice"), &mut tone.voice_db), (tr!("Agudos", "Treble"), &mut tone.treble_db)] {
-                ui.label(RichText::new(label).size(12.5).color(TEXT_2));
+                ui.label(RichText::new(label).size(12.5).color(pal().text_2));
                 ui.add(egui::Slider::new(value, -12.0..=12.0).suffix(" dB").fixed_decimals(1))
                     .on_hover_text(tr!("Doble clic para volver a 0 dB", "Double-click to reset to 0 dB"));
                 ui.add_space(10.0);
@@ -87,7 +87,7 @@ pub fn eq_editor(ui: &mut Ui, state: &mut EqUiState, s: &mut Settings, t: EqTarg
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icons::BROADCAST).font(theme::icon(15.0)).color(TEXT_2));
+            ui.label(RichText::new(icons::BROADCAST).font(theme::icon(15.0)).color(pal().text_2));
             let w = (ui.available_width() - 250.0).max(200.0);
             ui.add(
                 egui::TextEdit::singleline(&mut state.import_link)
@@ -116,15 +116,15 @@ fn preset_toolbar(ui: &mut Ui, state: &mut EqUiState, s: &mut Settings, t: EqTar
         if let Some(name) = &user_active {
             let modified = s.preset_modified(t);
             ui.add_enabled_ui(modified, |ui| {
-                if icon_button(ui, icons::SAVE, tr!("Guardar cambios en el preset", "Save changes to the preset"), false, ACCENT).clicked() {
+                if icon_button(ui, icons::SAVE, tr!("Guardar cambios en el preset", "Save changes to the preset"), false, pal().accent).clicked() {
                     s.save_preset(t, name);
                 }
             });
             let fav = s.presets_for(t).any(|p| &p.name == name && p.favorite);
-            if icon_button(ui, icons::STAR, if fav { tr!("Quitar de favoritos", "Remove from favorites") } else { tr!("Añadir a favoritos", "Add to favorites") }, fav, WARN).clicked() {
+            if icon_button(ui, icons::STAR, if fav { tr!("Quitar de favoritos", "Remove from favorites") } else { tr!("Añadir a favoritos", "Add to favorites") }, fav, pal().warn).clicked() {
                 s.toggle_favorite(t, name);
             }
-            if icon_button(ui, icons::TRASH, tr!("Borrar preset", "Delete preset"), false, DANGER).clicked() {
+            if icon_button(ui, icons::TRASH, tr!("Borrar preset", "Delete preset"), false, pal().danger).clicked() {
                 s.delete_preset(t, name);
             }
         }
@@ -149,7 +149,7 @@ fn preset_toolbar(ui: &mut Ui, state: &mut EqUiState, s: &mut Settings, t: EqTar
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let eq = s.eq_for_mut(t);
             ui.add(egui::Slider::new(&mut eq.preamp_db, -15.0..=15.0).suffix(" dB").fixed_decimals(1));
-            ui.label(RichText::new("Preamp").size(12.5).color(TEXT_2));
+            ui.label(RichText::new("Preamp").size(12.5).color(pal().text_2));
         });
     });
 }
@@ -164,7 +164,7 @@ pub fn preset_combo(ui: &mut Ui, s: &mut Settings, t: EqTarget, width: f32, plac
     let mut chosen = None;
     let user: Vec<(String, bool)> = s.presets_for(t).map(|p| (p.name.clone(), p.favorite)).collect();
     egui::ComboBox::from_id_salt(("preset", t.key(), place))
-        .selected_text(RichText::new(format!("{}  {text}", icons::FADERS)).color(TEXT))
+        .selected_text(RichText::new(format!("{}  {text}", icons::FADERS)).color(pal().text))
         .width(width)
         .truncate()
         .show_ui(ui, |ui| {
@@ -319,24 +319,24 @@ fn graph(ui: &mut Ui, eq: &mut EqSettings, color: Color32, selected: &mut Option
     // --- Dibujo ---
     let coeffs: Vec<(bool, Coeffs)> = eq.all_bands().map(|b| (b.enabled, band_coeffs(&b))).collect();
     let p = ui.painter_at(outer);
-    p.rect_filled(outer, CornerRadius::same(10), BG);
+    p.rect_filled(outer, CornerRadius::same(10), pal().well);
 
     let font = theme::medium(10.0);
-    let grid = Stroke::new(1.0, Color32::from_rgb(0x1c, 0x1c, 0x1c));
+    let grid = Stroke::new(1.0, pal().grid);
     for f in [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0] {
         let x = ax.x(f);
         p.line_segment([pos2(x, outer.top()), pos2(x, outer.bottom())], grid);
         let label = if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") };
-        p.text(pos2(x + 3.0, outer.bottom() - 3.0), Align2::LEFT_BOTTOM, label, font.clone(), TEXT_3);
+        p.text(pos2(x + 3.0, outer.bottom() - 3.0), Align2::LEFT_BOTTOM, label, font.clone(), pal().text_3);
     }
     for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
         let y = ax.y(db);
-        let stroke = if db == 0.0 { Stroke::new(1.0, BORDER_STRONG) } else { grid };
+        let stroke = if db == 0.0 { Stroke::new(1.0, pal().border_strong) } else { grid };
         p.line_segment([pos2(outer.left(), y), pos2(outer.right(), y)], stroke);
-        p.text(pos2(outer.left() + 6.0, y - 2.0), Align2::LEFT_BOTTOM, format!("{db:+.0} dB"), font.clone(), TEXT_3);
+        p.text(pos2(outer.left() + 6.0, y - 2.0), Align2::LEFT_BOTTOM, format!("{db:+.0} dB"), font.clone(), pal().text_3);
     }
 
-    let curve_color = if eq.enabled { color } else { TEXT_3 };
+    let curve_color = if eq.enabled { theme::vivid(color) } else { pal().text_3 };
     let steps = (rect.width() as usize / 2).max(2);
     let xs: Vec<f32> = (0..=steps).map(|i| rect.left() + rect.width() * i as f32 / steps as f32).collect();
     let zero = ax.y(0.0);
@@ -358,7 +358,7 @@ fn graph(ui: &mut Ui, eq: &mut EqSettings, color: Color32, selected: &mut Option
     let pts: Vec<Pos2> = xs.iter().map(|&x| pos2(x, ax.y(total_db(&coeffs, eq.preamp_db, eq.enabled, ax.f(x))))).collect();
     p.add(fill_to_zero(&pts, zero, curve_color.gamma_multiply(0.16)));
     // Resplandor bajo la curva, como las líneas de una gráfica iluminada.
-    for (w, a) in [(10.0, 0.05), (6.0, 0.09), (3.5, 0.16)] {
+    for (w, a) in [(10.0, 0.05), (6.0, 0.09), (3.5, 0.16)].into_iter().filter(|_| !pal().light) {
         p.add(egui::Shape::line(pts.clone(), Stroke::new(w, curve_color.gamma_multiply(a))));
     }
     p.add(egui::Shape::line(pts, Stroke::new(2.0, curve_color)));
@@ -368,18 +368,18 @@ fn graph(ui: &mut Ui, eq: &mut EqSettings, color: Color32, selected: &mut Option
         let pos = node_pos(i, b);
         let is_sel = *selected == Some(i);
         let r = if is_sel || hover_node == Some(i) { NODE_RADIUS + 1.0 } else { NODE_RADIUS };
-        let c = if b.enabled && eq.enabled { color } else { TEXT_3 };
+        let c = if b.enabled && eq.enabled { color } else { pal().text_3 };
         if is_sel {
             p.circle_filled(pos, r + 5.0, c.gamma_multiply(0.15));
             p.circle_filled(pos, r, c);
         } else {
-            p.circle_filled(pos, r, SURFACE_2);
-            p.circle_stroke(pos, r, Stroke::new(2.0, c));
+            p.circle_filled(pos, r, pal().solid);
+            p.circle_stroke(pos, r, Stroke::new(2.0, theme::vivid(c)));
         }
-        let txt = if is_sel { BG } else { TEXT };
+        let txt = if is_sel { pal().on_accent } else { pal().text };
         p.text(pos, Align2::CENTER_CENTER, format!("{}", i + 1), theme::semibold(10.0), txt);
     }
-    p.rect_stroke(outer, CornerRadius::same(10), Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    p.rect_stroke(outer, CornerRadius::same(10), Stroke::new(1.0, pal().border), StrokeKind::Inside);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -390,7 +390,7 @@ fn graph(ui: &mut Ui, eq: &mut EqSettings, color: Color32, selected: &mut Option
 fn band_inspector(ui: &mut Ui, eq: &mut EqSettings, selected: Option<usize>, color: Color32) -> Option<usize> {
     let mut removed = None;
     egui::Frame::new()
-        .fill(SURFACE_2)
+        .fill(pal().surface_2)
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(12, 10))
         .show(ui, |ui| {
@@ -419,16 +419,16 @@ fn band_inspector(ui: &mut Ui, eq: &mut EqSettings, selected: Option<usize>, col
                             )
                         });
                         field(ui, "Q", |ui| ui.add(egui::DragValue::new(&mut band.q).range(0.1..=10.0).speed(0.01).fixed_decimals(2)));
-                        if icon_button(ui, icons::TRASH, tr!("Quitar banda", "Remove band"), false, DANGER).clicked() {
+                        if icon_button(ui, icons::TRASH, tr!("Quitar banda", "Remove band"), false, pal().danger).clicked() {
                             removed = Some(i);
                         }
                     }
                     None => {
-                        ui.label(RichText::new(icons::INFO).font(theme::icon(15.0)).color(TEXT_3));
+                        ui.label(RichText::new(icons::INFO).font(theme::icon(15.0)).color(pal().text_3));
                         ui.label(
                             RichText::new(tr!("Arrastra un punto para ajustar · rueda = ancho (Q) · doble clic en la gráfica = nueva banda", "Drag a point to adjust · wheel = width (Q) · double-click the graph = new band"))
                                 .size(12.5)
-                                .color(TEXT_3),
+                                .color(pal().text_3),
                         );
                     }
                 }
@@ -452,7 +452,7 @@ fn band_inspector(ui: &mut Ui, eq: &mut EqSettings, selected: Option<usize>, col
 fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> egui::Response) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(RichText::new(label).size(10.5).color(TEXT_3));
+        ui.label(RichText::new(label).size(10.5).color(pal().text_3));
         add(ui);
     });
 }

@@ -53,6 +53,7 @@ fn label(es: &'static str) -> &'static str {
         "Juego" => "Game",
         "Micro" => "Mic",
         "Bienvenida" => "Welcome",
+        "Aspecto" => "Look",
         "Opciones" => "Options",
         "Instalación" => "Install",
         "Listo" => "Done",
@@ -63,6 +64,11 @@ fn label(es: &'static str) -> &'static str {
 /// Geometría del logotipo, la misma que usa la app.
 #[path = "../../../src/ui/logo_shape.rs"]
 mod logo_shape;
+/// Temas (colores y miniaturas), también los de la app.
+#[allow(dead_code)] // el instalador no usa todos los colores
+#[path = "../../../src/ui/palette.rs"]
+mod palette;
+use palette::{Theme, pal};
 
 const PAYLOAD: &[u8] = include_bytes!(env!("RUST_SONAR_PAYLOAD"));
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -70,34 +76,20 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNINSTALL_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{6E0B5A43-2C1D-4C59-9C1E-5B7A3F0D8E21}_is1";
 
 // ---------------------------------------------------------------------------------------------
-// Estética (la misma paleta que la app)
+// Estética (los mismos temas que la app)
 // ---------------------------------------------------------------------------------------------
 
-const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
-    Color32::from_rgb(r, g, b)
+/// Nombre, icono y color de cada canal en el tema puesto.
+fn channels() -> [(&'static str, &'static str, Color32); 5] {
+    let [game, chat, media, aux] = pal().channels;
+    [
+        ("Juego", icons::GAME, game),
+        ("Chat", icons::CHAT, chat),
+        ("Media", icons::MEDIA, media),
+        ("Aux", icons::AUX, aux),
+        ("Micro", icons::MICROPHONE, pal().mic),
+    ]
 }
-const BG: Color32 = rgb(0x0a, 0x0a, 0x0a);
-const SIDEBAR: Color32 = rgb(0x0e, 0x0e, 0x0e);
-const SURFACE: Color32 = rgb(0x13, 0x13, 0x13);
-const SURFACE_2: Color32 = rgb(0x1a, 0x1a, 0x1a);
-const SURFACE_3: Color32 = rgb(0x25, 0x25, 0x25);
-const BORDER: Color32 = rgb(0x21, 0x21, 0x21);
-const BORDER_STRONG: Color32 = rgb(0x33, 0x33, 0x33);
-const TEXT: Color32 = rgb(0xed, 0xed, 0xed);
-const TEXT_2: Color32 = rgb(0xa1, 0xa1, 0xa1);
-const TEXT_3: Color32 = rgb(0x6b, 0x6b, 0x6b);
-/// Acento neutro, como en la app: el color queda para los canales.
-const ACCENT: Color32 = rgb(0xe8, 0xe8, 0xe8);
-const DANGER: Color32 = rgb(0xf8, 0x71, 0x71);
-const OK: Color32 = rgb(0x34, 0xd3, 0x99);
-const HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(0x16, 0x16, 0x16, 0x16);
-const CHANNELS: [(&str, &str, Color32); 5] = [
-    ("Juego", icons::GAME, rgb(0x34, 0xd3, 0x99)),
-    ("Chat", icons::CHAT, rgb(0x60, 0xa5, 0xfa)),
-    ("Media", icons::MEDIA, rgb(0xfb, 0xbf, 0x24)),
-    ("Aux", icons::AUX, rgb(0xa7, 0x8b, 0xfa)),
-    ("Micro", icons::MICROPHONE, rgb(0xf4, 0x72, 0xb6)),
-];
 
 mod icons {
     pub const GAME: &str = "\u{e26e}";
@@ -141,7 +133,7 @@ fn icon(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
 
-fn install_style(ctx: &egui::Context) {
+fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     for (name, bytes) in [
         ("inter", &include_bytes!("../../../assets/fonts/latin-400-normal.ttf")[..]),
@@ -162,22 +154,26 @@ fn install_style(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("semibold".into()), family("inter-semibold"));
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["phosphor".into()]);
     ctx.set_fonts(fonts);
+}
 
+/// Pone los colores de `theme` en toda la ventana.
+fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    palette::set(theme);
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = vec2(10.0, 10.0);
         let v = &mut style.visuals;
-        *v = egui::Visuals::dark();
-        v.panel_fill = BG;
-        v.extreme_bg_color = SURFACE;
-        v.selection.bg_fill = rgb(0x5a, 0x5a, 0x5a);
-        v.selection.stroke = Stroke::new(1.0, ACCENT);
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
-        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+        *v = if pal().light { egui::Visuals::light() } else { egui::Visuals::dark() };
+        v.panel_fill = pal().bg;
+        v.extreme_bg_color = if pal().glass { pal().well } else { pal().surface };
+        v.selection.bg_fill = pal().selection;
+        v.selection.stroke = Stroke::new(1.0, pal().accent);
+        v.widgets.inactive.bg_stroke = Stroke::new(1.0, pal().border);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, pal().border_strong);
+        v.widgets.active.bg_stroke = Stroke::new(1.0, pal().accent);
         for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.noninteractive] {
             w.corner_radius = CornerRadius::same(10);
         }
-        v.text_cursor.stroke = Stroke::new(2.0, ACCENT);
+        v.text_cursor.stroke = Stroke::new(2.0, pal().accent);
     });
 }
 
@@ -454,8 +450,32 @@ fn exit_message(code: u32) -> String {
     }
 }
 
+/// Tema guardado en la configuración del usuario, si ya tenía Rust Sonar.
+fn saved_theme() -> Option<Theme> {
+    let path = Path::new(&std::env::var_os("APPDATA")?).join("RustSonar").join("config.json");
+    theme_in(&std::fs::read_to_string(path).ok()?)
+}
+
+/// Busca `"theme": "…"` (dentro de un texto las comillas irían escapadas). Sigue buscando si no es un
+/// tema: también podría ser una app llamada «theme» en la lista de canales.
+fn theme_in(config: &str) -> Option<Theme> {
+    config.split("\"theme\"").skip(1).find_map(|rest| {
+        let value = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+        Theme::from_id(value.split('"').next()?)
+    })
+}
+
+/// Guarda el tema elegido con la app recién instalada, que es quien sabe escribir su configuración.
+/// Se hace al final: al actualizar, la versión que estaba abierta guarda la suya al cerrarse. Si
+/// falla no se estropea nada: el tema se puede elegir en Ajustes.
+fn save_theme(dir: &str, theme: Theme) {
+    if saved_theme() != Some(theme) {
+        let _ = std::process::Command::new(Path::new(dir).join("rust_sonar.exe")).args(["--set-theme", theme.id()]).status();
+    }
+}
+
 /// Hilo de instalación: extrae el instalador interno, lo lanza elevado y sigue su registro.
-fn run_install(tasks: String, dir: String, progress: Arc<Mutex<Progress>>) {
+fn run_install(tasks: String, dir: String, theme: Theme, progress: Arc<Mutex<Progress>>) {
     let result = (|| -> Result<bool, String> {
         let tmp = std::env::temp_dir();
         let exe = tmp.join(format!("RustSonar-Setup-{}.exe", std::process::id()));
@@ -497,6 +517,7 @@ fn run_install(tasks: String, dir: String, progress: Arc<Mutex<Progress>>) {
         if code != 0 {
             return Err(exit_message(code));
         }
+        save_theme(&dir, theme);
         let restart = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).contains("Need to restart Windows? Yes")).unwrap_or(false);
         Ok(restart)
     })();
@@ -579,7 +600,7 @@ impl Fx {
         for _ in 0..n {
             let a = self.rand() * std::f32::consts::TAU;
             let v = speed * (0.35 + 0.65 * self.rand());
-            let color = CHANNELS[(self.rand() * CHANNELS.len() as f32) as usize % CHANNELS.len()].2;
+            let color = channels()[(self.rand() * channels().len() as f32) as usize % channels().len()].2;
             let p = Particle {
                 pos,
                 vel: vec2(a.cos(), a.sin() * 0.8 - 0.55) * v,
@@ -603,7 +624,7 @@ impl Fx {
         let hover = hover.or(fake);
         if let Some(f) = fake {
             if self.ripples.last().is_none_or(|r| time - r.start > 1.2) {
-                self.ping(f, time, ACCENT, 1.0);
+                self.ping(f, time, pal().accent, 1.0);
             }
         }
         match hover {
@@ -616,13 +637,13 @@ impl Fx {
         }
         if pressed {
             if let Some(p) = press_pos {
-                self.ping(p, time, ACCENT, 1.0);
+                self.ping(p, time, pal().accent, 1.0);
             }
         }
         if time >= self.next_ping {
             if let Some(logo) = self.logo {
                 if self.next_ping > 0.0 {
-                    self.ping(logo, time, ACCENT, 0.55);
+                    self.ping(logo, time, pal().accent, 0.55);
                 }
             }
             self.next_ping = time + 4.5;
@@ -676,12 +697,24 @@ fn demo_pointer() -> Option<Pos2> {
 
 /// Fondo de un panel: color base, foco del cursor, rejilla de puntos y ondas de sonar.
 fn paint_background(p: &egui::Painter, rect: Rect, fx: &Fx, time: f64, base: Color32, dots: f32) {
-    p.rect_filled(rect, CornerRadius::ZERO, base);
+    p.rect_filled(rect, CornerRadius::ZERO, pal().bg);
+    if pal().glass {
+        // Las luces son de toda la ventana: cada panel pinta el trozo que le toca.
+        let screen = p.ctx().content_rect();
+        let side = screen.width().max(screen.height());
+        let clipped = p.with_clip_rect(rect);
+        for ((x, y, radius, alpha), color) in palette::LIGHTS.into_iter().zip(pal().channels) {
+            clipped.add(palette::light(screen.min + screen.size() * vec2(x, y), side * radius, color, alpha));
+        }
+    }
+    if base != pal().bg {
+        p.rect_filled(rect, CornerRadius::ZERO, base);
+    }
     if let Some(s) = fx.spot {
         // Foco: círculos concéntricos casi transparentes = degradado radial.
         for k in 0..16 {
             let f = k as f32 / 16.0;
-            p.circle_filled(s, 12.0 + 300.0 * (1.0 - f), Color32::from_white_alpha((3.0 * fx.spot_a) as u8));
+            p.circle_filled(s, 12.0 + 300.0 * (1.0 - f), pal().ink((3.0 * fx.spot_a) as u8));
         }
     }
     // Rejilla alineada a la ventana (no al panel) para que los puntos sigan de un panel al otro.
@@ -692,7 +725,7 @@ fn paint_background(p: &egui::Painter, rect: Rect, fx: &Fx, time: f64, base: Col
         while x < rect.right() {
             let (glow, push) = fx.field(pos2(x, y), time);
             let a = dots * (0.07 + 0.6 * glow);
-            p.circle_filled(pos2(x, y) + push, 0.9 + 1.0 * glow, Color32::from_white_alpha((a * 255.0) as u8));
+            p.circle_filled(pos2(x, y) + push, 0.9 + 1.0 * glow, pal().ink((a * 255.0) as u8));
             x += DOT_GAP;
         }
         y += DOT_GAP;
@@ -710,7 +743,7 @@ fn paint_background(p: &egui::Painter, rect: Rect, fx: &Fx, time: f64, base: Col
 fn paint_waves(p: &egui::Painter, band: Rect, fx: &Fx, time: f64) {
     let t = time as f32;
     let near = fx.spot.filter(|s| band.expand(90.0).contains(*s));
-    for (i, (_, _, color)) in CHANNELS.iter().enumerate() {
+    for (i, (_, _, color)) in channels().iter().enumerate() {
         let fi = i as f32;
         let pts: Vec<Pos2> = (0..=90)
             .map(|k| {
@@ -718,7 +751,7 @@ fn paint_waves(p: &egui::Painter, band: Rect, fx: &Fx, time: f64) {
                 let x = band.left() + band.width() * u;
                 let bump = near.map_or(0.0, |s| (-((x - s.x) / 110.0).powi(2)).exp() * fx.spot_a);
                 // Se apagan hacia los bordes para no cortar en seco.
-                let env = (u * std::f32::consts::PI).sin().powf(0.7);
+                let env = (u * std::f32::consts::PI).sin().max(0.0).powf(0.7);
                 let amp = (8.0 + fi * 3.0 + 30.0 * bump) * env;
                 let y = band.center().y + (fi - 2.0) * 5.0 + amp * (x * 0.011 * (1.0 + fi * 0.13) + t * (0.55 + fi * 0.17) + fi * 1.3).sin();
                 pos2(x, y)
@@ -765,17 +798,20 @@ fn reveal<R>(ui: &mut Ui, e: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Page {
     Welcome,
+    Look,
     Options,
     Installing,
     Done,
 }
 
-const STEPS: [(Page, &str); 4] = [(Page::Welcome, "Bienvenida"), (Page::Options, "Opciones"), (Page::Installing, "Instalación"), (Page::Done, "Listo")];
+const STEPS: [(Page, &str); 5] = [(Page::Welcome, "Bienvenida"), (Page::Look, "Aspecto"), (Page::Options, "Opciones"), (Page::Installing, "Instalación"), (Page::Done, "Listo")];
 
 struct Setup {
     page: Page,
     page_since: Instant,
     drivers: Vec<Driver>,
+    /// Tema elegido para la app (el instalador también se pinta con él).
+    theme: Theme,
     install_drivers: bool,
     autostart: bool,
     desktop: bool,
@@ -792,7 +828,9 @@ struct Setup {
 
 impl Setup {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        install_style(&cc.egui_ctx);
+        install_fonts(&cc.egui_ctx);
+        let theme = Theme::forced().or_else(saved_theme).unwrap_or_default();
+        apply_theme(&cc.egui_ctx, theme);
         let upgrade = sys::key_exists(UNINSTALL_KEY);
         let default_dir = std::env::var("ProgramW6432").or_else(|_| std::env::var("ProgramFiles")).unwrap_or_else(|_| "C:\\Program Files".into());
         let dir = sys::read_string(UNINSTALL_KEY, "InstallLocation")
@@ -803,6 +841,7 @@ impl Setup {
             page: Page::Welcome,
             page_since: Instant::now(),
             drivers: detect_drivers(),
+            theme,
             install_drivers: true,
             autostart: true,
             desktop: false,
@@ -822,7 +861,7 @@ impl Setup {
     }
 
     /// Solo para revisar el diseño sin instalar nada:
-    /// `RUST_SONAR_SETUP_DEMO=bienvenida|opciones|instalando|listo|reinicio|error`.
+    /// `RUST_SONAR_SETUP_DEMO=bienvenida|aspecto|opciones|instalando|listo|reinicio|error`.
     fn demo(&mut self) {
         let Ok(page) = std::env::var("RUST_SONAR_SETUP_DEMO") else { return };
         // Simula un PC sin drivers para ver todos los estados.
@@ -832,6 +871,7 @@ impl Setup {
         let drivers: Vec<&Driver> = self.drivers.iter().filter(|d| !d.installed).collect();
         let mut p = Progress::new(&drivers);
         match page.as_str() {
+            "aspecto" => self.page = Page::Look,
             "opciones" => self.page = Page::Options,
             "instalando" => {
                 p.files = 40;
@@ -879,7 +919,8 @@ impl Setup {
         self.progress = Arc::new(Mutex::new(Progress::new(&drivers)));
         self.shown = 0.0;
         let (progress, tasks, dir) = (self.progress.clone(), tasks.join(","), self.dir.trim().trim_end_matches('\\').to_string());
-        std::thread::spawn(move || run_install(tasks, dir, progress));
+        let theme = self.theme;
+        std::thread::spawn(move || run_install(tasks, dir, theme, progress));
         self.go(Page::Installing);
     }
 }
@@ -898,15 +939,15 @@ impl eframe::App for Setup {
             .resizable(false)
             .frame(egui::Frame::new().inner_margin(Margin { left: 28, right: 24, top: 30, bottom: 24 }))
             .show(ui, |ui| {
-                paint_background(ui.painter(), ui.clip_rect(), &self.fx, time, SIDEBAR, 0.75);
+                paint_background(ui.painter(), ui.clip_rect(), &self.fx, time, pal().sidebar, 0.75);
                 let r = ui.clip_rect();
-                ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, BORDER));
+                ui.painter().vline(r.right() - 0.5, r.y_range(), Stroke::new(1.0, pal().border));
                 self.brand(ui)
             });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let full = ui.max_rect();
-            paint_background(ui.painter(), full, &self.fx, time, BG, 1.0);
+            paint_background(ui.painter(), full, &self.fx, time, pal().bg, 1.0);
             paint_waves(ui.painter(), Rect::from_min_max(pos2(full.left(), full.bottom() - 150.0), pos2(full.right(), full.bottom() - 40.0)), &self.fx, time);
             self.title_bar(ui, full);
             let content = Rect::from_min_max(pos2(full.left() + 44.0, full.top() + 52.0), pos2(full.right() - 44.0, full.bottom() - 32.0));
@@ -918,6 +959,7 @@ impl eframe::App for Setup {
             let shift = TSTransform::from_translation(vec2(self.nav_dir * (1.0 - ease) * 42.0, 0.0));
             child.with_visual_transform(shift, |ui| match self.page {
                 Page::Welcome => self.welcome(ui),
+                Page::Look => self.look(ui),
                 Page::Options => self.options(ui),
                 Page::Installing => self.installing(ui),
                 Page::Done => self.done(ui),
@@ -930,7 +972,7 @@ impl eframe::App for Setup {
         let screen = ui.ctx().content_rect();
         ui.ctx()
             .layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("border")))
-            .rect_stroke(screen, CornerRadius::ZERO, Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
+            .rect_stroke(screen, CornerRadius::ZERO, Stroke::new(1.0, pal().border_strong), StrokeKind::Inside);
     }
 }
 
@@ -955,12 +997,12 @@ impl Setup {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.clicked() {
-            self.fx.ping(rect.center(), time, ACCENT, 1.4);
+            self.fx.ping(rect.center(), time, pal().accent, 1.4);
             self.fx.burst(rect.center(), time, 26, 320.0);
         }
         ui.add_space(8.0);
-        ui.label(RichText::new("Rust Sonar").font(semibold(24.0)).color(TEXT));
-        ui.label(RichText::new(format!("{} · v{VERSION}", if self.upgrade { tr!("Actualización", "Update") } else { tr!("Instalador", "Installer") })).font(mono(12.0)).color(TEXT_3));
+        ui.label(RichText::new("Rust Sonar").font(semibold(24.0)).color(pal().text));
+        ui.label(RichText::new(format!("{} · v{VERSION}", if self.upgrade { tr!("Actualización", "Update") } else { tr!("Instalador", "Installer") })).font(mono(12.0)).color(pal().text_3));
         ui.add_space(34.0);
 
         // Pasos. La línea entre ellos se rellena con una animación al avanzar.
@@ -977,21 +1019,21 @@ impl Setup {
             let p = ui.painter();
             if let Some(pc) = prev {
                 let (a, b) = (pos2(pc.x, pc.y + 14.0), pos2(c.x, c.y - 14.0));
-                p.line_segment([a, b], Stroke::new(2.0, BORDER_STRONG));
+                p.line_segment([a, b], Stroke::new(2.0, pal().border_strong));
                 let k = (fill - (idx as f32 - 1.0)).clamp(0.0, 1.0);
                 if k > 0.0 {
                     let end = a + (b - a) * k;
-                    p.line_segment([a, end], Stroke::new(5.0, ACCENT.gamma_multiply(0.12)));
-                    p.line_segment([a, end], Stroke::new(2.0, ACCENT));
+                    p.line_segment([a, end], Stroke::new(5.0, pal().accent.gamma_multiply(0.12)));
+                    p.line_segment([a, end], Stroke::new(2.0, pal().accent));
                 }
             }
             idx += 1;
-            let (text_color, font) = if page == current { (TEXT, semibold(14.5)) } else if page < current { (TEXT_2, medium(14.0)) } else { (TEXT_3, medium(14.0)) };
+            let (text_color, font) = if page == current { (pal().text, semibold(14.5)) } else if page < current { (pal().text_2, medium(14.0)) } else { (pal().text_3, medium(14.0)) };
             if page < current || (page == Page::Done && current == Page::Done && !failed) {
-                p.circle_filled(c, 12.0, ACCENT);
-                p.text(c, Align2::CENTER_CENTER, icons::CHECK, icon(13.0), BG);
+                p.circle_filled(c, 12.0, pal().accent);
+                p.text(c, Align2::CENTER_CENTER, icons::CHECK, icon(13.0), pal().on_accent);
             } else if page == current {
-                let color = if failed { DANGER } else { ACCENT };
+                let color = if failed { pal().danger } else { pal().accent };
                 let t = ui.input(|i| i.time) as f32;
                 let pulse = (t * 2.4).sin() * 0.5 + 0.5;
                 p.circle_filled(c, 12.0 + 4.0 * pulse, color.gamma_multiply(0.10));
@@ -1001,7 +1043,7 @@ impl Setup {
                 p.circle_stroke(c, 11.0, Stroke::new(2.0, color));
                 p.circle_filled(c, 4.5, color);
             } else {
-                p.circle_stroke(c, 11.0, Stroke::new(1.5, BORDER_STRONG));
+                p.circle_stroke(c, 11.0, Stroke::new(1.5, pal().border_strong));
             }
             p.text(pos2(row.left() + 38.0, c.y), Align2::LEFT_CENTER, label, font, text_color);
             prev = Some(c);
@@ -1011,15 +1053,15 @@ impl Setup {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new(icons::SEAL).font(icon(14.0)).color(TEXT_2));
-                ui.label(RichText::new(tr!("Firmado por kilorito", "Signed by kilorito")).font(mono(11.5)).color(TEXT_3));
+                ui.label(RichText::new(icons::SEAL).font(icon(14.0)).color(pal().text_2));
+                ui.label(RichText::new(tr!("Firmado por kilorito", "Signed by kilorito")).font(mono(11.5)).color(pal().text_3));
             });
             ui.add_space(14.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
             let t = ui.input(|i| i.time) as f32;
             let hover_x = resp.hover_pos().map(|p| p.x);
             let boost = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.3);
-            for (i, (_, _, color)) in CHANNELS.iter().enumerate() {
+            for (i, (_, _, color)) in channels().iter().enumerate() {
                 // Barras que "suenan" como un vúmetro; con el ratón encima suben las más cercanas.
                 let x = rect.left() + i as f32 * 22.0;
                 let near = hover_x.map_or(0.0, |hx| (-((hx - x - 7.0) / 30.0).powi(2)).exp());
@@ -1058,20 +1100,20 @@ impl Setup {
 
     fn welcome(&mut self, ui: &mut Ui) {
         let since = self.page_since;
-        reveal(ui, stagger(since, 0), |ui| pill(ui, &trf!("v{VERSION} · Windows 10 y 11", "v{VERSION} · Windows 10 and 11"), ACCENT));
+        reveal(ui, stagger(since, 0), |ui| pill(ui, &trf!("v{VERSION} · Windows 10 y 11", "v{VERSION} · Windows 10 and 11"), pal().accent));
         ui.add_space(6.0);
         let title = if self.upgrade { tr!("Actualizar Rust Sonar", "Update Rust Sonar") } else { tr!("Bienvenido a Rust Sonar", "Welcome to Rust Sonar") };
-        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(title).font(semibold(30.0)).color(TEXT)));
+        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(title).font(semibold(30.0)).color(pal().text)));
         let text = if self.upgrade {
             tr!("Ya tienes Rust Sonar instalado. Se actualizará a esta versión conservando tu configuración, tus presets y tus dispositivos.", "Rust Sonar is already installed. It will be updated to this version, keeping your settings, presets and devices.")
         } else {
             tr!("Mezcla el juego, el chat, la música y tu micro por separado, con ecualizador, ChatMix y limpieza de voz con IA. Todo en tu PC, sin cuentas.", "Mix your game, chat, music and mic separately, with EQ, ChatMix and AI voice cleanup. All on your PC, no accounts.")
         };
-        reveal(ui, stagger(since, 2), |ui| ui.label(RichText::new(text).font(regular(14.5)).color(TEXT_2)));
+        reveal(ui, stagger(since, 2), |ui| ui.label(RichText::new(text).font(regular(14.5)).color(pal().text_2)));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            for (i, (name, ic, color)) in CHANNELS.into_iter().enumerate() {
+            for (i, (name, ic, color)) in channels().into_iter().enumerate() {
                 reveal(ui, stagger(since, 3 + i), |ui| channel_chip(ui, ic, label(name), color));
             }
         });
@@ -1089,29 +1131,66 @@ impl Setup {
 
         footer(ui, |ui| {
             if primary_button(ui, Some(icons::ARROW_RIGHT), tr!("Empezar", "Get started")).clicked() {
-                self.go(Page::Options);
+                self.go(Page::Look);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.label(RichText::new(tr!("Descarga los drivers de VB-Audio (donationware) de vb-audio.com", "Downloads the VB-Audio drivers (donationware) from vb-audio.com")).font(regular(11.5)).color(TEXT_3));
+                ui.label(RichText::new(tr!("Descarga los drivers de VB-Audio (donationware) de vb-audio.com", "Downloads the VB-Audio drivers (donationware) from vb-audio.com")).font(regular(11.5)).color(pal().text_3));
             });
         });
     }
 
+    fn look(&mut self, ui: &mut Ui) {
+        let since = self.page_since;
+        reveal(ui, stagger(since, 0), |ui| ui.label(RichText::new(tr!("Elige el aspecto", "Choose the look")).font(semibold(26.0)).color(pal().text)));
+        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(tr!("Así se verá Rust Sonar. Puedes cambiarlo cuando quieras en Ajustes › Apariencia.", "This is how Rust Sonar will look. Change it any time in Settings › Appearance.")).font(regular(13.5)).color(pal().text_2)));
+        ui.add_space(18.0);
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let width = (ui.available_width() - 28.0) / 3.0;
+            for (i, t) in Theme::ALL.into_iter().enumerate() {
+                if reveal(ui, stagger(since, 2 + i), |ui| palette::tile(ui, t, self.theme == t, width)).clicked() {
+                    picked = Some(t);
+                }
+            }
+        });
+        ui.add_space(14.0);
+        let about = match self.theme {
+            Theme::Glass => tr!("Paneles translúcidos sobre luces de los colores de tus canales.", "Translucent panels over lights in your channels' colors."),
+            Theme::Dark => tr!("Negro liso y sin adornos: el diseño de las versiones anteriores.", "Plain black, no frills: the design from earlier versions."),
+            Theme::Light => tr!("Fondo blanco, para habitaciones con mucha luz.", "White background, for bright rooms."),
+        };
+        reveal(ui, stagger(since, 5), |ui| ui.label(RichText::new(about).font(regular(13.5)).color(pal().text_2)));
+
+        footer(ui, |ui| {
+            if primary_button(ui, Some(icons::ARROW_RIGHT), tr!("Continuar", "Continue")).clicked() {
+                self.go(Page::Options);
+            }
+            if secondary_button(ui, Some(icons::ARROW_LEFT), tr!("Atrás", "Back")).clicked() {
+                self.go(Page::Welcome);
+            }
+        });
+        if let Some(t) = picked {
+            self.theme = t;
+            apply_theme(ui.ctx(), t);
+        }
+    }
+
     fn options(&mut self, ui: &mut Ui) {
         let since = self.page_since;
-        reveal(ui, stagger(since, 0), |ui| ui.label(RichText::new(tr!("Elige cómo instalarlo", "Choose how to install it")).font(semibold(26.0)).color(TEXT)));
-        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(tr!("Puedes cambiar todo esto más tarde desde Ajustes.", "You can change all of this later in Settings.")).font(regular(13.5)).color(TEXT_2)));
+        reveal(ui, stagger(since, 0), |ui| ui.label(RichText::new(tr!("Elige cómo instalarlo", "Choose how to install it")).font(semibold(26.0)).color(pal().text)));
+        reveal(ui, stagger(since, 1), |ui| ui.label(RichText::new(tr!("Puedes cambiar todo esto más tarde desde Ajustes.", "You can change all of this later in Settings.")).font(regular(13.5)).color(pal().text_2)));
         ui.add_space(2.0);
 
         let missing = self.missing_drivers().len();
         reveal(ui, stagger(since, 2), |ui| card(ui, |ui| {
             ui.horizontal(|ui| {
-                badge(ui, icons::PLUGS, ACCENT);
+                badge(ui, icons::PLUGS, pal().accent);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(tr!("Cables virtuales", "Virtual cables")).font(semibold(15.0)).color(TEXT));
+                    ui.label(RichText::new(tr!("Cables virtuales", "Virtual cables")).font(semibold(15.0)).color(pal().text));
                     let sub = if missing == 0 { tr!("Ya tienes todos los que hacen falta", "You already have everything you need") } else { tr!("Una salida por canal y el micrófono virtual", "One output per channel plus the virtual microphone") };
-                    ui.label(RichText::new(sub).font(regular(12.5)).color(TEXT_3));
+                    ui.label(RichText::new(sub).font(regular(12.5)).color(pal().text_3));
                 });
                 if missing > 0 {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1123,15 +1202,15 @@ impl Setup {
             for d in &self.drivers {
                 ui.horizontal(|ui| {
                     ui.add_space(46.0);
-                    ui.label(RichText::new(d.name).font(medium(13.5)).color(TEXT));
-                    ui.label(RichText::new(d.purpose).font(regular(12.5)).color(TEXT_3));
+                    ui.label(RichText::new(d.name).font(medium(13.5)).color(pal().text));
+                    ui.label(RichText::new(d.purpose).font(regular(12.5)).color(pal().text_3));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (text, color) = if d.installed {
-                            (tr!("Instalado", "Installed"), OK)
+                            (tr!("Instalado", "Installed"), pal().ok)
                         } else if self.install_drivers {
-                            (tr!("Se instalará", "Will be installed"), ACCENT)
+                            (tr!("Se instalará", "Will be installed"), pal().accent)
                         } else {
-                            (tr!("No se instalará", "Won't be installed"), TEXT_3)
+                            (tr!("No se instalará", "Won't be installed"), pal().text_3)
                         };
                         pill(ui, text, color);
                     });
@@ -1140,7 +1219,7 @@ impl Setup {
             if self.install_drivers && self.drivers.iter().any(|d| !d.installed && d.service == "VBVoicemeeterVAIOMME") {
                 ui.horizontal(|ui| {
                     ui.add_space(46.0);
-                    ui.label(RichText::new(tr!("Voicemeeter abrirá su propia ventana: pulsa «Install».", "Voicemeeter opens its own window: press “Install”.")).font(regular(12.0)).color(TEXT_2));
+                    ui.label(RichText::new(tr!("Voicemeeter abrirá su propia ventana: pulsa «Install».", "Voicemeeter opens its own window: press “Install”.")).font(regular(12.0)).color(pal().text_2));
                 });
             }
         }));
@@ -1152,8 +1231,8 @@ impl Setup {
         }));
         ui.add_space(4.0);
         reveal(ui, stagger(since, 4), |ui| ui.horizontal(|ui| {
-            ui.label(RichText::new(icons::FOLDER).font(icon(17.0)).color(TEXT_2));
-            ui.label(RichText::new(tr!("Carpeta", "Folder")).font(medium(13.5)).color(TEXT_2));
+            ui.label(RichText::new(icons::FOLDER).font(icon(17.0)).color(pal().text_2));
+            ui.label(RichText::new(tr!("Carpeta", "Folder")).font(medium(13.5)).color(pal().text_2));
             ui.add(egui::TextEdit::singleline(&mut self.dir).desired_width(ui.available_width()).margin(vec2(10.0, 7.0)).font(regular(13.5)));
         }));
         // Si se borra la carpeta, al salir del campo vuelve la de siempre (si no, «Instalar» se queda
@@ -1170,7 +1249,7 @@ impl Setup {
                 self.start_install();
             }
             if secondary_button(ui, Some(icons::ARROW_LEFT), tr!("Atrás", "Back")).clicked() {
-                self.go(Page::Welcome);
+                self.go(Page::Look);
             }
         });
     }
@@ -1184,9 +1263,9 @@ impl Setup {
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         self.shown += (target - self.shown) * (dt * 4.0).min(1.0);
 
-        ui.label(RichText::new(if self.upgrade { tr!("Actualizando Rust Sonar", "Updating Rust Sonar") } else { tr!("Instalando Rust Sonar", "Installing Rust Sonar") }).font(semibold(26.0)).color(TEXT));
+        ui.label(RichText::new(if self.upgrade { tr!("Actualizando Rust Sonar", "Updating Rust Sonar") } else { tr!("Instalando Rust Sonar", "Installing Rust Sonar") }).font(semibold(26.0)).color(pal().text));
         let sub = current.as_ref().map(|c| format!("{} · {}", c.label, c.detail)).unwrap_or_else(|| tr!("Preparando…", "Preparing…").into());
-        ui.label(RichText::new(sub).font(regular(13.5)).color(TEXT_2));
+        ui.label(RichText::new(sub).font(regular(13.5)).color(pal().text_2));
         ui.add_space(10.0);
         progress_bar(ui, self.shown);
         ui.add_space(14.0);
@@ -1201,37 +1280,37 @@ impl Setup {
                         // Aparece con un pequeño rebote.
                         let t = ui.ctx().animate_bool_with_time(ui.make_persistent_id(("done", n)), true, 0.35);
                         let pop = 1.0 + 0.35 * (t * std::f32::consts::PI).sin();
-                        ui.painter().circle_filled(r.center(), 10.0 * t * pop + 4.0 * (1.0 - t), ACCENT.gamma_multiply(0.15 + 0.85 * t));
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, icons::CHECK, icon(12.0 * t.max(0.3)), BG);
+                        ui.painter().circle_filled(r.center(), 10.0 * t * pop + 4.0 * (1.0 - t), pal().accent.gamma_multiply(0.15 + 0.85 * t));
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, icons::CHECK, icon(12.0 * t.max(0.3)), pal().on_accent);
                     }
                     ItemState::Running => {
                         // Arco que gira.
                         let t = ui.input(|i| i.time) as f32 * 5.0;
-                        ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(2.0, ACCENT.gamma_multiply(0.18)));
+                        ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(2.0, pal().accent.gamma_multiply(0.18)));
                         let pts: Vec<Pos2> = (0..=20).map(|k| {
                             let a = t + k as f32 / 20.0 * 4.0;
                             r.center() + vec2(a.cos(), a.sin()) * 9.0
                         }).collect();
-                        ui.painter().add(egui::Shape::line(pts, Stroke::new(2.2, ACCENT)));
+                        ui.painter().add(egui::Shape::line(pts, Stroke::new(2.2, pal().accent)));
                     }
                     ItemState::Pending => {
-                        ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(1.5, BORDER_STRONG));
+                        ui.painter().circle_stroke(r.center(), 9.0, Stroke::new(1.5, pal().border_strong));
                     }
                 }
                 let color = match item.state {
-                    ItemState::Pending => TEXT_3,
-                    _ => TEXT,
+                    ItemState::Pending => pal().text_3,
+                    _ => pal().text,
                 };
                 ui.label(RichText::new(&item.label).font(medium(14.0)).color(color));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(&item.detail).font(mono(11.5)).color(TEXT_3));
+                    ui.label(RichText::new(&item.detail).font(mono(11.5)).color(pal().text_3));
                 });
             }));
         }
 
         if current.as_ref().is_some_and(|c| c.setup.is_some() && !c.downloading) {
             ui.add_space(10.0);
-            notice(ui, icons::SHIELD, ACCENT, tr!("Si Windows pregunta si quieres instalar el software de dispositivo de VB-Audio, pulsa Instalar.", "If Windows asks whether to install VB-Audio's device software, press Install."));
+            notice(ui, icons::SHIELD, pal().accent, tr!("Si Windows pregunta si quieres instalar el software de dispositivo de VB-Audio, pulsa Instalar.", "If Windows asks whether to install VB-Audio's device software, press Install."));
         }
     }
 
@@ -1251,11 +1330,11 @@ impl Setup {
             if !self.fx.burst_done && t > 0.25 {
                 self.fx.burst_done = true;
                 self.fx.burst(c, time, 90, 560.0);
-                self.fx.ping(c, time, ACCENT, 1.3);
+                self.fx.ping(c, time, pal().accent, 1.3);
             }
             if resp.clicked() {
                 self.fx.burst(c, time, 50, 480.0);
-                self.fx.ping(c, time, ACCENT, 1.0);
+                self.fx.ping(c, time, pal().accent, 1.0);
             }
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1263,18 +1342,18 @@ impl Setup {
             // Anillos que laten alrededor del check.
             for k in 0..2 {
                 let ph = ((time as f32) * 0.6 + k as f32 * 0.5).fract();
-                ui.painter().circle_stroke(c, 30.0 + 30.0 * ph, Stroke::new(1.5, ACCENT.gamma_multiply(0.35 * (1.0 - ph).powi(2) * ease)));
+                ui.painter().circle_stroke(c, 30.0 + 30.0 * ph, Stroke::new(1.5, pal().accent.gamma_multiply(0.35 * (1.0 - ph).powi(2) * ease)));
             }
         }
         match &result {
             Some(Ok(_)) => {
-                ui.painter().circle_filled(c, 40.0 * ease * pop, ACCENT.gamma_multiply(0.14));
-                ui.painter().circle_filled(c, 28.0 * ease * pop, ACCENT);
-                ui.painter().text(c, Align2::CENTER_CENTER, icons::CHECK, icon(30.0 * ease), BG);
+                ui.painter().circle_filled(c, 40.0 * ease * pop, pal().accent.gamma_multiply(0.14));
+                ui.painter().circle_filled(c, 28.0 * ease * pop, pal().accent);
+                ui.painter().text(c, Align2::CENTER_CENTER, icons::CHECK, icon(30.0 * ease), pal().on_accent);
             }
             _ => {
-                ui.painter().circle_filled(c, 40.0 * ease * pop, DANGER.gamma_multiply(0.14));
-                ui.painter().text(c, Align2::CENTER_CENTER, icons::WARNING, icon(40.0 * ease), DANGER);
+                ui.painter().circle_filled(c, 40.0 * ease * pop, pal().danger.gamma_multiply(0.14));
+                ui.painter().text(c, Align2::CENTER_CENTER, icons::WARNING, icon(40.0 * ease), pal().danger);
             }
         }
         ui.add_space(6.0);
@@ -1292,10 +1371,10 @@ impl Setup {
                         tr!("Rust Sonar está instalado. Lo tienes en el menú Inicio y, si lo elegiste, arrancará con Windows en la bandeja.", "Rust Sonar is installed. You'll find it in the Start menu and, if you chose so, it starts with Windows in the tray."),
                     )
                 };
-                ui.label(RichText::new(title).font(semibold(30.0)).color(TEXT));
-                ui.label(RichText::new(text).font(regular(14.5)).color(TEXT_2));
+                ui.label(RichText::new(title).font(semibold(30.0)).color(pal().text));
+                ui.label(RichText::new(text).font(regular(14.5)).color(pal().text_2));
                 ui.add_space(8.0);
-                notice(ui, icons::SLIDERS, ACCENT, tr!("Consejo: en Ajustes, «Ordenar dispositivos de Windows» deja en Discord solo tus dispositivos y los de Rust Sonar.", "Tip: in Settings, “Tidy up Windows devices” leaves only your devices and Rust Sonar's in Discord."));
+                notice(ui, icons::SLIDERS, pal().accent, tr!("Consejo: en Ajustes, «Ordenar dispositivos de Windows» deja en Discord solo tus dispositivos y los de Rust Sonar.", "Tip: in Settings, “Tidy up Windows devices” leaves only your devices and Rust Sonar's in Discord."));
                 footer(ui, |ui| {
                     if restart {
                         if primary_button(ui, Some(icons::POWER), tr!("Reiniciar ahora", "Restart now")).on_hover_text(tr!("Guarda lo que tengas abierto: el PC se reinicia en 5 segundos", "Save your work: the PC restarts in 5 seconds")).clicked() {
@@ -1318,8 +1397,8 @@ impl Setup {
                 });
             }
             Some(Err(msg)) => {
-                ui.label(RichText::new(tr!("No se pudo instalar", "Installation failed")).font(semibold(30.0)).color(TEXT));
-                ui.label(RichText::new(msg).font(regular(14.5)).color(TEXT_2));
+                ui.label(RichText::new(tr!("No se pudo instalar", "Installation failed")).font(semibold(30.0)).color(pal().text));
+                ui.label(RichText::new(msg).font(regular(14.5)).color(pal().text_2));
                 footer(ui, |ui| {
                     if primary_button(ui, Some(icons::RETRY), tr!("Volver a intentarlo", "Try again")).clicked() {
                         self.fx.burst_done = false;
@@ -1342,7 +1421,7 @@ impl Setup {
 // Componentes
 // ---------------------------------------------------------------------------------------------
 
-/// Logo (anillo con tres barras, en blanco) que «suena»: las barras se mueven como un vúmetro y del
+/// Logo (anillo con tres barras, del color del texto) que «suena»: las barras se mueven como un vúmetro y del
 /// anillo salen ondas de sonar. `energy` (0..1, al pasar el ratón) lo anima más y le da brillo.
 fn paint_logo(p: &egui::Painter, c: Pos2, r: f32, t: f32, energy: f32) {
     use logo_shape::{LOGO_BARS, LOGO_HW, LOGO_RING};
@@ -1350,22 +1429,22 @@ fn paint_logo(p: &egui::Painter, c: Pos2, r: f32, t: f32, energy: f32) {
     for n in 0..2 {
         let ph = (t * (0.45 + 0.35 * energy) + n as f32 * 0.5).fract();
         let alpha = (1.0 - ph).powi(2) * (0.25 + 0.35 * energy);
-        p.circle_stroke(c, r * (1.0 + ph * 1.25), Stroke::new(1.4, Color32::WHITE.gamma_multiply(alpha)));
+        p.circle_stroke(c, r * (1.0 + ph * 1.25), Stroke::new(1.4, pal().accent.gamma_multiply(alpha)));
     }
     for (rad, a) in [(r * 1.5, 0.03), (r * 1.25, 0.05)] {
-        p.circle_filled(c, rad, Color32::WHITE.gamma_multiply(a * energy));
+        p.circle_filled(c, rad, pal().accent.gamma_multiply(a * energy));
     }
     let w = 2.0 * LOGO_HW * k;
-    p.circle_stroke(c, r, Stroke::new(w, TEXT));
+    p.circle_stroke(c, r, Stroke::new(w, pal().text));
     for (i, (x, h)) in LOGO_BARS.into_iter().enumerate() {
         let fi = i as f32;
         let wobble = 0.78 + 0.32 * (t * (2.1 + fi * 0.7) * (1.0 + 1.2 * energy) + fi * 1.9).sin();
         let half = h * k * wobble;
         let x = c.x + x * k;
         let (top, bottom) = (pos2(x, c.y - half), pos2(x, c.y + half));
-        p.line_segment([top, bottom], Stroke::new(w, TEXT));
-        p.circle_filled(top, w / 2.0, TEXT);
-        p.circle_filled(bottom, w / 2.0, TEXT);
+        p.line_segment([top, bottom], Stroke::new(w, pal().text));
+        p.circle_filled(top, w / 2.0, pal().text);
+        p.circle_filled(bottom, w / 2.0, pal().text);
     }
 }
 
@@ -1384,7 +1463,7 @@ fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 /// hunde un poco al pulsarlo.
 fn button(ui: &mut Ui, ic: Option<&str>, label: &str, primary: bool, enabled: bool) -> egui::Response {
     let font = semibold(14.0);
-    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), TEXT).size().x;
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), pal().text).size().x;
     let w = text_w + 40.0 + if ic.is_some() { 24.0 } else { 0.0 };
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (full, resp) = ui.allocate_exact_size(vec2(w, 42.0), sense);
@@ -1394,21 +1473,21 @@ fn button(ui: &mut Ui, ic: Option<&str>, label: &str, primary: bool, enabled: bo
     let rect = full.shrink(1.5 * press).translate(vec2(0.0, -1.5 * lift + 1.0 * press));
     let p = ui.painter();
     let (fill, fg, stroke) = if primary {
-        let fill = if enabled { lerp(ACCENT, Color32::WHITE, lift) } else { SURFACE_3 };
-        (fill, if enabled { BG } else { TEXT_3 }, Stroke::NONE)
+        let fill = if enabled { lerp(pal().accent, pal().accent_hover, lift) } else { pal().surface_3 };
+        (fill, if enabled { pal().on_accent } else { pal().text_3 }, Stroke::NONE)
     } else {
-        (lerp(SURFACE_2, SURFACE_3, lift), TEXT, Stroke::new(1.0, lerp(BORDER_STRONG, rgb(0x4a, 0x4a, 0x4a), lift)))
+        (lerp(pal().surface_2, pal().surface_3, lift), pal().text, Stroke::new(1.0, lerp(pal().border_strong, pal().text_3, lift)))
     };
     if primary && enabled {
         for (grow, a) in [(10.0, 0.03), (6.0, 0.05), (3.0, 0.07)] {
-            p.rect_filled(rect.expand(grow * (0.6 + 0.4 * lift)), CornerRadius::same((11.0 + grow) as u8), Color32::WHITE.gamma_multiply(a * (0.5 + lift)));
+            p.rect_filled(rect.expand(grow * (0.6 + 0.4 * lift)), CornerRadius::same((11.0 + grow) as u8), pal().accent.gamma_multiply(a * (0.5 + lift)));
         }
     }
-    p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(11), Color32::from_black_alpha((90.0 * (1.0 - press)) as u8));
+    p.rect_filled(rect.translate(vec2(0.0, 2.0)), CornerRadius::same(11), pal().shadow.gamma_multiply(1.0 - press));
     p.rect_filled(rect, CornerRadius::same(11), fill);
     if stroke != Stroke::NONE {
         p.rect_stroke(rect, CornerRadius::same(11), stroke, StrokeKind::Inside);
-        p.line_segment([pos2(rect.left() + 11.0, rect.top() + 0.5), pos2(rect.right() - 11.0, rect.top() + 0.5)], Stroke::new(1.0, HIGHLIGHT));
+        p.line_segment([pos2(rect.left() + 11.0, rect.top() + 0.5), pos2(rect.right() - 11.0, rect.top() + 0.5)], Stroke::new(1.0, pal().highlight));
     }
     // Destello diagonal que cruza el botón principal al entrar el ratón.
     if primary && enabled && lift > 0.0 && lift < 1.0 {
@@ -1450,10 +1529,10 @@ fn window_button(ui: &mut Ui, rect: Rect, ic: &str, close: bool, enabled: bool) 
     let hovered = resp.hovered() && enabled;
     let h = ui.ctx().animate_bool_with_time(resp.id, hovered, 0.15);
     if h > 0.0 {
-        let fill = if close { rgb(0xc4, 0x2b, 0x1c) } else { SURFACE_3 };
+        let fill = if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { pal().surface_3 };
         ui.painter().rect_filled(rect, CornerRadius::ZERO, fill.gamma_multiply(h));
     }
-    let color = if !enabled { BORDER_STRONG } else if hovered && close { Color32::WHITE } else if hovered { TEXT } else { TEXT_2 };
+    let color = if !enabled { pal().border_strong } else if hovered && close { Color32::WHITE } else if hovered { pal().text } else { pal().text_2 };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic, icon(14.0), color);
     resp
 }
@@ -1470,13 +1549,13 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.15);
     let p = ui.painter();
     if ease > 0.0 {
-        p.rect_filled(rect.expand(3.0), CornerRadius::same(15), Color32::WHITE.gamma_multiply(0.06 * ease));
+        p.rect_filled(rect.expand(3.0), CornerRadius::same(15), pal().accent.gamma_multiply(0.06 * ease));
     }
-    p.rect_filled(rect, CornerRadius::same(12), lerp(lerp(SURFACE_3, rgb(0x33, 0x33, 0x33), hov), ACCENT, ease));
+    p.rect_filled(rect, CornerRadius::same(12), lerp(lerp(pal().surface_3, pal().border_strong, hov), pal().accent, ease));
     let stretch = 7.0 * (t * std::f32::consts::PI).sin();
     let x = rect.left() + 12.0 + ease * (rect.width() - 24.0);
     let knob = Rect::from_center_size(pos2(x, rect.center().y), vec2(17.0 + stretch + 1.5 * hov, 17.0 + 1.5 * hov));
-    p.rect_filled(knob, CornerRadius::same(9), if *on { BG } else { lerp(TEXT_2, TEXT, hov) });
+    p.rect_filled(knob, CornerRadius::same(9), if *on { pal().on_accent } else { lerp(pal().text_2, pal().text, hov) });
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -1485,11 +1564,11 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
 
 fn toggle_row(ui: &mut Ui, ic: &str, title: &str, sub: &str, on: &mut bool) {
     ui.horizontal(|ui| {
-        badge(ui, ic, TEXT_2);
+        badge(ui, ic, pal().text_2);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(title).font(semibold(14.5)).color(TEXT));
-            ui.label(RichText::new(sub).font(regular(12.5)).color(TEXT_3));
+            ui.label(RichText::new(title).font(semibold(14.5)).color(pal().text));
+            ui.label(RichText::new(sub).font(regular(12.5)).color(pal().text_3));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             toggle(ui, on);
@@ -1502,8 +1581,8 @@ fn toggle_row(ui: &mut Ui, ic: &str, title: &str, sub: &str, on: &mut bool) {
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let mut glow_idx = None;
     let resp = egui::Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(pal().surface)
+        .stroke(Stroke::new(1.0, pal().border))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::symmetric(16, 14))
         .show(ui, |ui| {
@@ -1518,11 +1597,11 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let p = ui.painter();
     if let (Some(idx), Some(pt), true) = (glow_idx, pointer, h > 0.0) {
         let pt = pos2(pt.x.clamp(r.left(), r.right()), pt.y.clamp(r.top(), r.bottom()));
-        let circles: Vec<Shape> = (0..12).map(|k| Shape::circle_filled(pt, 14.0 + 200.0 * (1.0 - k as f32 / 12.0), Color32::from_white_alpha((2.0 * h) as u8))).collect();
+        let circles: Vec<Shape> = (0..12).map(|k| Shape::circle_filled(pt, 14.0 + 200.0 * (1.0 - k as f32 / 12.0), pal().ink((2.0 * h) as u8))).collect();
         p.with_clip_rect(r.shrink(1.0)).set(idx, Shape::Vec(circles));
     }
-    p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0, BORDER_STRONG.gamma_multiply(h)), StrokeKind::Inside);
-    p.line_segment([pos2(r.left() + 16.0, r.top() + 0.5), pos2(r.right() - 16.0, r.top() + 0.5)], Stroke::new(1.0, HIGHLIGHT));
+    p.rect_stroke(r, CornerRadius::same(16), Stroke::new(1.0, pal().border_strong.gamma_multiply(h)), StrokeKind::Inside);
+    p.line_segment([pos2(r.left() + 16.0, r.top() + 0.5), pos2(r.right() - 16.0, r.top() + 0.5)], Stroke::new(1.0, pal().highlight));
 }
 
 fn badge(ui: &mut Ui, ic: &str, color: Color32) {
@@ -1563,11 +1642,11 @@ fn channel_chip(ui: &mut Ui, ic: &str, name: &str, color: Color32) {
 fn feature_row(ui: &mut Ui, ic: &str, title: &str, sub: &str) {
     let bg = ui.painter().add(Shape::Noop);
     let resp = ui.horizontal(|ui| {
-        badge(ui, ic, ACCENT);
+        badge(ui, ic, pal().accent);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(title).font(semibold(14.5)).color(TEXT));
-            ui.label(RichText::new(sub).font(regular(12.5)).color(TEXT_3));
+            ui.label(RichText::new(title).font(semibold(14.5)).color(pal().text));
+            ui.label(RichText::new(sub).font(regular(12.5)).color(pal().text_3));
         });
     });
     let r = resp.response.rect.expand2(vec2(10.0, 5.0));
@@ -1575,7 +1654,7 @@ fn feature_row(ui: &mut Ui, ic: &str, title: &str, sub: &str) {
     let inside = ui.ctx().pointer_hover_pos().is_some_and(|p| r.contains(p));
     let h = ui.ctx().animate_bool_with_time(resp.response.id.with("row"), inside, 0.2);
     if h > 0.0 {
-        ui.painter().set(bg, Shape::rect_filled(r, CornerRadius::same(12), SURFACE.gamma_multiply(h)));
+        ui.painter().set(bg, Shape::rect_filled(r, CornerRadius::same(12), pal().surface.gamma_multiply(h)));
     }
     ui.add_space(2.0);
 }
@@ -1591,7 +1670,7 @@ fn notice(ui: &mut Ui, ic: &str, color: Color32, text: &str) {
             ui.set_width(w);
             ui.horizontal_top(|ui| {
                 ui.label(RichText::new(ic).font(icon(16.0)).color(color));
-                ui.add(egui::Label::new(RichText::new(text).font(regular(12.5)).color(TEXT)).wrap());
+                ui.add(egui::Label::new(RichText::new(text).font(regular(12.5)).color(pal().text)).wrap());
             });
         });
 }
@@ -1601,15 +1680,15 @@ fn progress_bar(ui: &mut Ui, frac: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
     let bar = Rect::from_min_size(pos2(rect.left(), rect.top() + 4.0), vec2(rect.width() - 56.0, 10.0));
     let p = ui.painter();
-    p.rect_filled(bar, CornerRadius::same(5), SURFACE_3);
+    p.rect_filled(bar, CornerRadius::same(5), pal().surface_3);
     let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
     if fill.width() > 1.0 {
         let t = ui.input(|i| i.time) as f32;
         // Degradado por los colores de los canales a lo largo de toda la barra.
         let color_at = |x: f32| {
-            let u = ((x - bar.left()) / bar.width()).clamp(0.0, 1.0) * (CHANNELS.len() - 1) as f32;
-            let i = (u as usize).min(CHANNELS.len() - 2);
-            lerp(CHANNELS[i].2, CHANNELS[i + 1].2, u - i as f32)
+            let u = ((x - bar.left()) / bar.width()).clamp(0.0, 1.0) * (channels().len() - 1) as f32;
+            let i = (u as usize).min(channels().len() - 2);
+            lerp(channels()[i].2, channels()[i + 1].2, u - i as f32)
         };
         for (grow, a) in [(7.0, 0.05), (3.5, 0.10)] {
             p.rect_filled(fill.expand(grow), CornerRadius::same((5.0 + grow) as u8), color_at(fill.right()).gamma_multiply(a));
@@ -1643,12 +1722,11 @@ fn progress_bar(ui: &mut Ui, frac: f32) {
         p.circle_filled(head, 6.0, color_at(fill.right()));
         p.circle_filled(head, 2.5, Color32::WHITE);
     }
-    p.text(pos2(rect.right(), bar.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", frac * 100.0), mono(15.0), TEXT);
+    p.text(pos2(rect.right(), bar.center().y), Align2::RIGHT_CENTER, format!("{:.0}%", frac * 100.0), mono(15.0), pal().text);
 }
 
 fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
-    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+    a.lerp_to_gamma(b, t.clamp(0.0, 1.0))
 }
 
 /// Icono de la ventana (el mismo dibujo que el de la app).
@@ -1674,6 +1752,17 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod tests {
+    use super::Theme;
+
+    #[test]
+    fn saved_theme_is_read_from_the_config() {
+        assert_eq!(super::theme_in("{\n  \"language\": \"Auto\",\n  \"theme\": \"light\",\n"), Some(Theme::Light));
+        assert_eq!(super::theme_in("{\n  \"language\": \"Auto\"\n}"), None);
+        assert_eq!(super::theme_in(r#"{"app_routes":{"theme":"Game"},"name":"theme","theme":"dark"}"#), Some(Theme::Dark));
+        assert_eq!(super::theme_in(r#"{"theme":"#), None);
+        assert_eq!(super::theme_in(r#"{"presets": [{"name": "\"theme\": \"dark"}]}"#), None);
+    }
+
     #[test]
     fn driver_store_is_readable_and_prefixes_match() {
         // Prefijo vacío: cualquier carpeta vale, así que solo comprueba que el almacén se puede leer.

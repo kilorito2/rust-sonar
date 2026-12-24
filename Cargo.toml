@@ -1,6 +1,6 @@
 [package]
 name = "rust_sonar"
-version = "0.4.1"
+version = "0.5.1"
 edition = "2024"
 description = "Per-channel audio mixer for Windows (game, chat, media, aux and an AI-cleaned mic)"
 license = "MIT"
@@ -37,6 +37,8 @@ lto = "thin"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
+# Para abrir una ventana desde un test (sonda `theme_snapshots`); la misma versión que usa eframe.
+winit = { version = "0.30.13", default-features = false }
 
 [build-dependencies]
 winresource = "0.1.34"

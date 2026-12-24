@@ -20,16 +20,20 @@
 //! mezcla, la de retransmisión, junto con el micro. Esa mezcla pasa por una cola (`Shared::stream_out`)
 //! al hilo `stream_loop`, que la saca por su dispositivo (p. ej. un cable virtual que captura OBS).
 //! Así el público oye su propia mezcla y tú la tuya.
+//!
+//! Un canal con salida propia funciona igual: su bus va por una cola (`Shared::channel_out`) a su
+//! `channel_loop`. Qué dispositivo le toca a cada salida lo decide `priority`.
 
 use super::fifo::Fifo;
 use super::notify;
 use super::routing;
 use super::wasapi::{self, CaptureStream, ComGuard, EndpointVolume, RenderStream};
-use crate::config::{Channel, SAMPLE_RATE, Settings};
+use crate::config::{Channel, PriorityList, SAMPLE_RATE, Settings};
 use crate::dsp::compressor::{Compressor, CompressorParams};
 use crate::dsp::surround::Surround;
-use crate::dsp::{SmoothedGain, db_to_lin, eq::Equalizer, peak, soft_clip};
-use crate::state::{AppInfo, Devices, Shared};
+use crate::dsp::{SmoothedGain, db_to_lin, ducker::Ducker, eq::Equalizer, peak, soft_clip};
+use crate::priority::{self, Cooling, Wish};
+use crate::state::{AppInfo, DeviceInfo, Devices, Shared};
 use crate::virtual_devices as vdev;
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
@@ -37,7 +41,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::Media::Audio::{EDataFlow, IMMDevice, eCapture, eCommunications, eConsole, eMultimedia, eRender};
+use windows::Win32::Media::Audio::{EDataFlow, eCapture, eCommunications, eConsole, eMultimedia, eRender};
 
 /// Colchón por fuente: 20 ms (ver `Fifo`).
 const SOURCE_LATENCY_FRAMES: usize = SAMPLE_RATE as usize * 20 / 1000;
@@ -90,6 +94,10 @@ pub fn spawn(shared: Arc<Shared>) -> thread::JoinHandle<()> {
     thread::Builder::new().name("volumen".into()).spawn(move || volume_sync(s)).unwrap();
     let s = shared.clone();
     thread::Builder::new().name("retransmision".into()).spawn(move || stream_loop(s)).unwrap();
+    for ch in Channel::ALL {
+        let s = shared.clone();
+        thread::Builder::new().name(format!("salida-{}", ch.label())).spawn(move || channel_loop(s, ch)).unwrap();
+    }
     thread::Builder::new().name("mezclador".into()).spawn(move || output_loop(shared, sources)).unwrap();
     sessions
 }
@@ -167,7 +175,7 @@ fn release_silent_mic(s: &Settings, devices: &Devices) {
         return;
     }
     let Some(virt) = vdev::virtual_mic_input(s, &devices.outputs, &devices.inputs) else { return };
-    let Some(real) = vdev::pick_real(&devices.inputs, &[], s.mic.input_device.as_deref()) else { return };
+    let Some(real) = vdev::pick_listed(&devices.inputs, &[], &s.priority(PriorityList::Mic)) else { return };
     for role in routing::ALL_ROLES {
         if wasapi::default_device_id(eCapture, role).as_deref() == Some(virt.as_str()) {
             let _ = routing::set_default_device(&real, &[role]);
@@ -183,7 +191,8 @@ fn restore_defaults(shared: &Shared, settings: &Settings, devices: &Devices) {
         .active_output
         .read()
         .clone()
-        .or_else(|| vdev::pick_real(&devices.outputs, &virtual_ids, settings.output_device.as_deref()));
+        .filter(|id| devices.outputs.iter().any(|d| &d.id == id)) // puede haberse desenchufado
+        .or_else(|| vdev::pick_listed(&devices.outputs, &virtual_ids, &settings.priority(PriorityList::Output)));
     if let Some(real) = real_out {
         for role in routing::ALL_ROLES {
             if wasapi::default_device_id(eRender, role).is_some_and(|id| virtual_ids.contains(&id)) {
@@ -196,7 +205,8 @@ fn restore_defaults(shared: &Shared, settings: &Settings, devices: &Devices) {
         .active_mic
         .read()
         .clone()
-        .or_else(|| vdev::pick_real(&devices.inputs, &[], settings.mic.input_device.as_deref()));
+        .filter(|id| devices.inputs.iter().any(|d| &d.id == id))
+        .or_else(|| vdev::pick_listed(&devices.inputs, &[], &settings.priority(PriorityList::Mic)));
     if let (Some(virt), Some(real)) = (virtual_in, real_in) {
         for role in routing::ALL_ROLES {
             if wasapi::default_device_id(eCapture, role).as_deref() == Some(virt.as_str()) {
@@ -253,9 +263,17 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
             *shared.devices.write() = list_all_devices();
             last_devices = Some(now);
         }
+        if devices_changed {
+            // Puede haberse ido la salida que suena, o haber vuelto la preferida.
+            shared.devices_version.fetch_add(1, Ordering::Release);
+            shared.wake_outputs();
+        }
 
         let settings = shared.snapshot();
         let devices = shared.devices.read().clone();
+        if settings.known_names(&devices) != settings.device_names {
+            shared.update(|s| s.device_names = s.known_names(&devices));
+        }
         // Un dispositivo configurado que ya no existe (driver desinstalado, programa que lo creaba
         // cerrado…) cuenta como "sin dispositivo": el canal pasa a capturar cada app por separado.
         let channel_device: Vec<Option<String>> = settings
@@ -434,6 +452,7 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         }
 
         let active_output = shared.active_output.read().clone();
+        let own_output = shared.channel_output.read().clone();
         let mut infos = Vec::new();
         for p in &procs {
             let ch = settings.route_for(&p.name);
@@ -463,7 +482,7 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
             // audio ya llega por la captura del dispositivo) y la app no suena ya directamente en
             // nuestra salida (capturarla la haría sonar dos veces).
             // Un proceso anidado ya entra en la captura de su antepasado.
-            let direct = target.is_none() && active_output.as_ref().is_some_and(|out| p.devices.contains(out));
+            let direct = target.is_none() && active_output.iter().chain(&own_output[ch.index()]).any(|out| p.devices.contains(out));
             if target.is_none() && !direct && !p.nested {
                 let src = procs_active.entry(p.pid).or_insert_with(|| {
                     let src = Source::new(p.pid, None, p.name.clone(), ch);
@@ -762,7 +781,13 @@ struct Mixer {
     /// Por canal: Windows ya atenúa su captura con el volumen del dispositivo.
     windows_volume: [bool; 4],
     master_gain: SmoothedGain,
+    /// Volumen general de los canales con salida propia, que no pasan por la mezcla.
+    own_master: Vec<SmoothedGain>,
     monitor_gain: SmoothedGain,
+    ducker: Ducker,
+    ducking: crate::config::DuckingSettings,
+    /// Compensa que Windows ya haya atenuado la voz con el volumen de Chat.
+    duck_sensitivity: f32,
     targets: [f32; 4],
     master_target: f32,
     monitor_target: f32,
@@ -799,7 +824,11 @@ impl Mixer {
             device_ok: [false; 4],
             windows_volume: [false; 4],
             master_gain: SmoothedGain::new(fs, 0.015),
+            own_master: (0..4).map(|_| SmoothedGain::new(fs, 0.015)).collect(),
             monitor_gain: SmoothedGain::new(fs, 0.015),
+            ducker: Ducker::new(fs),
+            ducking: Default::default(),
+            duck_sensitivity: 1.0,
             targets: [0.0; 4],
             master_target: 0.0,
             monitor_target: 0.0,
@@ -833,6 +862,12 @@ impl Mixer {
             self.targets[ch.index()] = channel_gain(s, ch, self.windows_volume[ch.index()]);
             self.stream_targets[ch.index()] = s.stream_gain(ch);
         }
+        self.ducking = s.ducking.clone();
+        // Si no oyes el chat (silenciado o a cero), nadie «habla».
+        let chat = Channel::Chat.index();
+        let chat_volume = s.channel(Channel::Chat).volume;
+        self.ducking.enabled &= self.targets[chat] > 0.0 && chat_volume > 0.0;
+        self.duck_sensitivity = if self.windows_volume[chat] && !s.stream_active() { 1.0 / chat_volume.max(0.05) } else { 1.0 };
         self.master_target = if s.master_muted { 0.0 } else { s.master_volume };
         self.monitor_on = s.mic.enabled && s.mic.monitor;
         self.monitor_target = if self.monitor_on { s.mic.monitor_volume } else { 0.0 };
@@ -867,6 +902,12 @@ impl Mixer {
             }
         }
 
+        // La voz se escucha tal como llega, antes del volumen de Chat.
+        self.ducker.listen(&self.buses[Channel::Chat.index()], self.duck_sensitivity, self.ducking.amount_db, self.ducking.enabled);
+
+        // Canales que ahora mismo salen por su propio dispositivo.
+        let own = shared.channel_output.read().each_ref().map(Option::is_some);
+        let mut own_peak = 0.0f32;
         out.fill(0.0);
         if self.stream_on {
             self.stream_buf.clear();
@@ -891,7 +932,20 @@ impl Mixer {
                 }
             }
             self.gains[i].apply(bus, 2, self.targets[i]);
+            // Solo en la mezcla personal: la retransmisión lleva sus propios volúmenes.
+            if i == Channel::Game.index() || (self.ducking.media && i == Channel::Media.index()) {
+                self.ducker.apply(bus);
+            }
             shared.meters.channels[i].store(peak(bus));
+            if own[i] {
+                self.own_master[i].apply(bus, 2, self.master_target);
+                for x in bus.iter_mut() {
+                    *x = soft_clip(*x);
+                }
+                own_peak = own_peak.max(peak(bus));
+                shared.channel_out[i].push(bus);
+                continue;
+            }
             for (o, x) in out.iter_mut().zip(bus.iter()) {
                 *o += *x;
             }
@@ -913,7 +967,7 @@ impl Mixer {
         for x in out.iter_mut() {
             *x = soft_clip(*x);
         }
-        shared.meters.master.store(peak(out));
+        shared.meters.master.store(peak(out).max(own_peak));
 
         if self.stream_on {
             self.stream_master.apply(&mut self.stream_buf, 2, self.stream_master_target);
@@ -955,99 +1009,296 @@ fn channel_gain(s: &Settings, ch: Channel, windows_volume: bool) -> f32 {
     volume * s.chatmix_gain(ch) * db_to_lin(cs.boost_db.clamp(-12.0, 12.0))
 }
 
-/// Abre el dispositivo real de salida. Con «Predeterminado de Windows», si el predeterminado es un
-/// dispositivo virtual (lo normal: Juego), busca unos auriculares reales en vez de fallar.
-fn resolve_output(wanted: Option<&str>, virtual_ids: &[String]) -> anyhow::Result<(IMMDevice, String, String)> {
-    let (mut dev, mut name, mut id) = wasapi::get_device(wanted, eRender)?;
-    if virtual_ids.contains(&id) || (wanted.is_none() && vdev::is_virtual_cable(&name)) {
-        if wanted.is_some() {
-            // Si la salida fuera uno de nuestros dispositivos virtuales, el audio se capturaría a sí
-            // mismo en bucle.
-            anyhow::bail!(trf!("«{name}» es un dispositivo virtual; elige tus auriculares reales en Salida", "“{name}” is a virtual device; pick your real headphones under Output"));
-        }
-        let outputs = wasapi::list_devices(eRender)?;
-        let real = vdev::pick_real(&outputs, virtual_ids, None)
-            .ok_or_else(|| anyhow::anyhow!(trf!("no hay auriculares o altavoces reales conectados", "no real headphones or speakers connected")))?;
-        (dev, name, id) = wasapi::get_device(Some(&real), eRender)?;
+/// Sigue una lista de prioridad: sabe qué dispositivo toca ahora y solo lo recalcula si algo cambia
+/// (la configuración, los dispositivos conectados o el plazo de uno que no se pudo abrir).
+pub(super) struct Picker {
+    flow: EDataFlow,
+    list: PriorityList,
+    wish: Option<Wish>,
+    target: Option<DeviceInfo>,
+    cooling: Cooling,
+    settings_seen: u64,
+    devices_seen: u64,
+    /// La lista de `Shared` puede ir por detrás de lo que acaba de pasar: se le pregunta a Windows.
+    fresh: bool,
+}
+
+impl Picker {
+    pub(super) fn new(flow: EDataFlow, list: PriorityList) -> Self {
+        Self { flow, list, wish: None, target: None, cooling: Cooling::default(), settings_seen: 0, devices_seen: 0, fresh: true }
     }
-    Ok((dev, name, id))
+
+    pub(super) fn target(&self) -> Option<&DeviceInfo> {
+        self.target.as_ref()
+    }
+
+    fn failed_lately(&self, id: &str) -> bool {
+        self.cooling.contains(id)
+    }
+
+    /// No se pudo abrir: toca probar con el siguiente.
+    pub(super) fn failed(&mut self, id: &str) {
+        self.cooling.add(id);
+        self.fresh = true;
+    }
+
+    /// Se ha perdido el que estaba en marcha (desenchufado, o Windows le ha cambiado el formato).
+    pub(super) fn lost(&mut self) {
+        self.fresh = true;
+    }
+
+    /// Recalcula si hace falta. `forbidden` dice qué dispositivos no valen con esta configuración.
+    pub(super) fn update(&mut self, shared: &Shared, forbidden: impl Fn(&Settings, &Devices) -> Vec<String>) {
+        let (sv, dv) = (shared.version(), shared.devices_version.load(Ordering::Acquire));
+        let expired = self.cooling.expire();
+        let devices_moved = self.fresh || dv != self.devices_seen;
+        if !devices_moved && !expired && sv == self.settings_seen {
+            return;
+        }
+        let known = shared.devices.read().clone();
+        let wish = {
+            let s = shared.settings.read();
+            s.wish(self.list, forbidden(&s, &known))
+        };
+        self.settings_seen = sv;
+        // Mover un fader también cambia la versión: sin nada nuevo que elegir, no se molesta a Windows.
+        if !devices_moved && !expired && self.wish.as_ref() == Some(&wish) {
+            return;
+        }
+        let mut now = if self.flow == eRender { known.outputs } else { known.inputs };
+        if self.fresh || now.is_empty() {
+            now = wasapi::list_devices(self.flow).unwrap_or(now);
+        }
+        // Uno que se desenchufa deja de estar castigado: al volver se usa enseguida.
+        self.cooling.keep_connected(&now);
+        let default = if wish.auto { wasapi::default_device_id(self.flow, eConsole) } else { None };
+        let current = self.target.as_ref().map(|d| d.id.as_str());
+        self.target = priority::pick(&wish, &now, default.as_deref(), current, &self.cooling);
+        self.wish = Some(wish);
+        (self.devices_seen, self.fresh) = (dv, false);
+    }
+
+    /// «Altavoces», o «Altavoces (de reserva)» si no es la primera opción.
+    pub(super) fn describe(&self) -> String {
+        let Some(t) = &self.target else { return String::new() };
+        let spare = self.wish.as_ref().is_some_and(|w| {
+            !w.auto && w.order.first().is_some_and(|first| priority::find(first, std::slice::from_ref(t), &w.order, &w.names).is_none())
+        });
+        if spare { trf!("{} (de reserva)", "{} (fallback)", t.name) } else { t.name.clone() }
+    }
+
+    /// Por qué no hay ninguno.
+    pub(super) fn why_none(&self) -> String {
+        match &self.wish {
+            Some(w) if !w.auto && !w.order.is_empty() && w.order.iter().all(|id| w.forbidden.contains(id)) => {
+                tr!("lo elegido es un dispositivo virtual; elige uno real", "the selected device is virtual; pick a real one").into()
+            }
+            Some(w) if w.auto => tr!("no hay ningún dispositivo real conectado", "no real device connected").into(),
+            Some(w) if w.order.len() > 1 => tr!("ninguno de los de tu lista está conectado; esperando…", "none of the devices on your list is connected; waiting…").into(),
+            _ => tr!("el dispositivo elegido no está conectado; esperando…", "the selected device isn't connected; waiting…").into(),
+        }
+    }
+}
+
+/// Una salida abierta que sigue a su lista de prioridad.
+struct Sink {
+    picker: Picker,
+    stream: Option<(String, RenderStream)>,
+    error: Option<String>,
+    retry_at: Instant,
+}
+
+impl Sink {
+    fn new(list: PriorityList) -> Self {
+        Self { picker: Picker::new(eRender, list), stream: None, error: None, retry_at: Instant::now() }
+    }
+
+    /// Deja abierta la salida que toca. Al cambiar a otra, la nueva se abre antes de soltar la que
+    /// suena: si no se puede abrir, no se nota. Devuelve true si ha estrenado una.
+    fn ensure(&mut self, shared: &Shared) -> bool {
+        for _ in 0..8 {
+            let Some(target) = self.picker.target().cloned() else {
+                self.stream = None;
+                return false;
+            };
+            if self.stream.as_ref().is_some_and(|(id, _)| *id == target.id) {
+                return false;
+            }
+            if self.picker.failed_lately(&target.id) {
+                // Han fallado todos: se insiste, pero con calma.
+                self.stream = None;
+                if Instant::now() < self.retry_at {
+                    return false;
+                }
+            }
+            match wasapi::get_device(Some(&target.id), eRender).and_then(|(dev, _, _)| RenderStream::open(&dev, 2)) {
+                Ok(s) => {
+                    self.stream = Some((target.id, s));
+                    self.error = None;
+                    return true;
+                }
+                Err(e) => {
+                    self.error = Some(format!("{}: {e:#}", target.name));
+                    self.retry_at = Instant::now() + Duration::from_millis(500);
+                    self.picker.failed(&target.id);
+                    self.picker.update(shared, output_forbidden);
+                }
+            }
+        }
+        false
+    }
+
+    fn lost(&mut self, e: anyhow::Error) {
+        self.stream = None;
+        self.error = Some(format!("{e:#}"));
+        self.picker.lost();
+        // Al cambiarle el formato en Windows, el dispositivo tarda un momento en volver a dejarse
+        // abrir: sin esta pausa se saltaría a la reserva sin motivo.
+        thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Una salida nunca puede ser un dispositivo que Rust Sonar captura: se oiría a sí mismo en bucle.
+fn output_forbidden(s: &Settings, _: &Devices) -> Vec<String> {
+    s.virtual_device_ids()
 }
 
 fn output_loop(shared: Arc<Shared>, sources: SourceList) {
     let _com = ComGuard::init();
     wasapi::boost_thread_priority();
     let mut mixer = Mixer::new();
+    let mut sink = Sink::new(PriorityList::Output);
+    // Reloj propio para mezclar sin salida general (ver más abajo).
+    let mut next_block = Instant::now();
+    let mut scratch = [0.0f32; 960];
+    let mut said = String::new();
 
     while !shared.quit.load(Ordering::Relaxed) {
-        let (wanted, virtual_ids) = {
+        sink.picker.update(&shared, output_forbidden);
+        let list = sources.read().clone();
+        // El micro también hace sonar algo sin apps: en la escucha o en la retransmisión.
+        let mic_only = shared.mic_wanted.load(Ordering::Relaxed) && {
             let s = shared.settings.read();
-            (s.output_device.clone(), s.virtual_device_ids())
+            s.mic.enabled && (s.mic.monitor || s.stream_mic_gain() > 0.0)
         };
-        let (device, name) = match resolve_output(wanted.as_deref(), &virtual_ids) {
-            Ok((device, name, id)) => {
-                *shared.active_output.write() = Some(id);
-                (device, name)
-            }
-            Err(e) => {
-                *shared.active_output.write() = None;
-                shared.status.write().output = format!("Error: {e:#}");
-                shared.out_wake.wait(Duration::from_secs(1));
-                continue;
-            }
-        };
-        shared.status.write().output = trf!("Sonando en: {name}", "Playing on: {name}");
-
         // La salida solo se abre cuando hay algo que mezclar. Sin fuentes se suelta: Windows deja de
         // procesar audio para Rust Sonar y este hilo duerme hasta que el de sesiones lo despierte.
-        let mut stream: Option<RenderStream> = None;
-        loop {
-            let changed = {
-                let s = shared.settings.read();
-                s.output_device != wanted || s.virtual_device_ids() != virtual_ids
-            };
-            if shared.quit.load(Ordering::Relaxed) || changed {
-                break; // reabrimos con el dispositivo nuevo
-            }
-            let list = sources.read().clone();
-            // El micro también hace sonar algo sin apps: en la escucha o en la retransmisión.
-            let mic_only = shared.mic_wanted.load(Ordering::Relaxed) && {
-                let s = shared.settings.read();
-                s.mic.enabled && (s.mic.monitor || s.stream_mic_gain() > 0.0)
-            };
-            if list.is_empty() && !mic_only {
-                if stream.take().is_some() {
-                    shared.meters.master.store(0.0);
-                    for m in shared.meters.channels.iter().chain(&shared.meters.stream_channels) {
-                        m.store(0.0);
-                    }
-                }
-                set_idle(&shared, true);
-                shared.out_wake.wait(Duration::from_secs(2));
-                continue;
-            }
-            if stream.is_none() {
-                match RenderStream::open(&device, 2) {
-                    Ok(s) => {
-                        // Lo que hubiera en las colas de antes ya no vale.
-                        for src in list.iter() {
-                            src.fifo.clear();
-                        }
-                        stream = Some(s);
-                        set_idle(&shared, false);
-                    }
-                    Err(e) => {
-                        shared.status.write().output = trf!("No se pudo abrir la salida ({e:#}); reintentando…", "Couldn't open the output ({e:#}); retrying…");
-                        thread::sleep(Duration::from_millis(500));
-                        break;
-                    }
+        let idle = list.is_empty() && !mic_only;
+        if idle {
+            if sink.stream.take().is_some() {
+                shared.meters.master.store(0.0);
+                for m in shared.meters.channels.iter().chain(&shared.meters.stream_channels) {
+                    m.store(0.0);
                 }
             }
-            let Some(out) = stream.as_mut() else { continue };
+            sink.error = None;
+        } else if sink.ensure(&shared) {
+            // Lo que hubiera en las colas de antes ya no vale.
+            for src in list.iter() {
+                src.fifo.clear();
+            }
+        }
+
+        // Lo que ven los demás: por dónde sale (o saldrá, en reposo) y el texto de estado.
+        let active = if idle { sink.picker.target().map(|d| d.id.clone()) } else { sink.stream.as_ref().map(|(id, _)| id.clone()) };
+        let status = match (&active, &sink.error) {
+            (Some(_), _) => trf!("Sonando en: {}", "Playing on: {}", sink.picker.describe()),
+            (None, Some(e)) => trf!("No se pudo abrir la salida ({e}); reintentando…", "Couldn't open the output ({e}); retrying…"),
+            (None, None) => trf!("Sin salida: {}", "No output: {}", sink.picker.why_none()),
+        };
+        if *shared.active_output.read() != active {
+            *shared.active_output.write() = active;
+            // Un canal cuya salida propia sea esta misma vuelve a la mezcla (o sale de ella).
+            shared.channel_wake.iter().for_each(|w| w.wake());
+        }
+        if status != said {
+            shared.status.write().output = status.clone();
+            said = status;
+        }
+        set_idle(&shared, idle);
+        if idle {
+            shared.out_wake.wait(Duration::from_secs(2));
+            continue;
+        }
+
+        if let Some((_, out)) = sink.stream.as_mut() {
             if let Err(e) = out.write(50, |buf| mixer.render(buf, &shared, &list)) {
                 // Típico: AUDCLNT_E_DEVICE_INVALIDATED al desconectar los auriculares.
-                shared.status.write().output = trf!("Dispositivo perdido ({e:#}); reintentando…", "Device lost ({e:#}); retrying…");
-                thread::sleep(Duration::from_millis(500));
-                break;
+                sink.lost(e);
+            }
+            next_block = Instant::now();
+            continue;
+        }
+
+        // Sin salida general (nada de la lista conectado), la retransmisión y los canales con salida
+        // propia tienen que seguir sonando: el ritmo que marcaban los auriculares lo pone el reloj.
+        let others = shared.settings.read().stream_active() || shared.channel_output.read().iter().any(Option::is_some);
+        if !others {
+            shared.meters.master.store(0.0);
+            shared.out_wake.wait(Duration::from_millis(500));
+            next_block = Instant::now();
+            continue;
+        }
+        let now = Instant::now();
+        if now.duration_since(next_block) > Duration::from_millis(200) {
+            next_block = now; // el equipo estuvo suspendido: no se recupera lo atrasado de golpe
+        }
+        while next_block <= now {
+            mixer.render(&mut scratch, &shared, &list);
+            next_block += Duration::from_millis(10);
+        }
+        thread::sleep(next_block.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// Saca un canal por su propia salida (p. ej. la música por los altavoces mientras el juego sigue en
+/// los auriculares). El mezclador deja el canal ya procesado en una cola, igual que la
+/// retransmisión; si ninguna de sus salidas está conectada, el canal vuelve a la mezcla general.
+fn channel_loop(shared: Arc<Shared>, ch: Channel) {
+    let _com = ComGuard::init();
+    wasapi::boost_thread_priority();
+    let i = ch.index();
+    let mut sink = Sink::new(PriorityList::Channel(ch));
+    let publish = |id: Option<String>| {
+        if shared.channel_output.read()[i] != id {
+            if id.is_some() {
+                shared.channel_out[i].clear();
+            }
+            shared.channel_output.write()[i] = id;
+            shared.out_wake.wake();
+        }
+    };
+    while !shared.quit.load(Ordering::Relaxed) {
+        sink.picker.update(&shared, output_forbidden);
+        let resting = shared.paused.load(Ordering::Relaxed) || shared.idle.load(Ordering::Relaxed);
+        // Si le toca la misma salida que a la mezcla general, va por ella: mejor sincronizado.
+        let same = sink.picker.target().is_none_or(|t| shared.active_output.read().as_ref() == Some(&t.id));
+        if resting || same {
+            sink.stream = None;
+            publish(None);
+            shared.channel_wake[i].wait(Duration::from_secs(10));
+            continue;
+        }
+        sink.ensure(&shared);
+        let id = sink.stream.as_ref().map(|(id, _)| id.clone());
+        // Tras un fallo puede haberle tocado la salida general: se mira en la vuelta siguiente.
+        if id.is_some() && *shared.active_output.read() == id {
+            continue;
+        }
+        publish(id);
+        match sink.stream.as_mut() {
+            Some((_, out)) => {
+                let r = out.write(50, |buf| {
+                    shared.channel_out[i].pop_into(buf);
+                });
+                if let Err(e) = r {
+                    // Antes de la pausa: mientras tanto el canal se oye en la mezcla general.
+                    publish(None);
+                    sink.lost(e);
+                }
+            }
+            None => {
+                shared.channel_wake[i].wait(Duration::from_millis(500));
             }
         }
     }
@@ -1057,6 +1308,7 @@ fn output_loop(shared: Arc<Shared>, sources: SourceList) {
 fn set_idle(shared: &Shared, idle: bool) {
     if shared.idle.swap(idle, Ordering::Relaxed) != idle {
         shared.stream_wake.wake();
+        shared.channel_wake.iter().for_each(|w| w.wake());
     }
 }
 
@@ -1125,6 +1377,89 @@ fn stream_loop(shared: Arc<Shared>) {
 mod tests {
     use super::*;
 
+    /// Mezcla un segundo y medio con el mismo tono en cada canal pedido; devuelve los vúmetros
+    /// finales [juego, chat, media, aux] y los de la retransmisión.
+    fn mix(edit: impl FnOnce(&mut Settings), playing: &[Channel]) -> ([f32; 4], [f32; 4]) {
+        let mut s = Settings::default();
+        edit(&mut s);
+        let shared = Shared::new(s);
+        let sources: Vec<Arc<Source>> = playing.iter().map(|&ch| Source::new(0, None, "prueba".into(), ch)).collect();
+        let mut mixer = Mixer::new();
+        let mut out = vec![0.0; 960];
+        let tone: Vec<f32> = (0..480).flat_map(|i| [0.2 * (i as f32 * std::f32::consts::TAU / 48.0).sin(); 2]).collect();
+        for _ in 0..150 {
+            for src in &sources {
+                src.fifo.push(&tone);
+            }
+            mixer.render(&mut out, &shared, &sources);
+        }
+        (shared.meters.channels.each_ref().map(|m| m.load()), shared.meters.stream_channels.each_ref().map(|m| m.load()))
+    }
+
+    #[test]
+    fn ducking_lowers_the_game_only_while_chat_sounds() {
+        use Channel::*;
+        let on = |s: &mut Settings| (s.ducking.enabled, s.ducking.amount_db) = (true, 12.0);
+        let low = 0.2 * db_to_lin(-12.0);
+        let near = |a: f32, b: f32| (a - b).abs() < 0.015;
+
+        let (m, _) = mix(on, &[Game, Media]);
+        assert!(near(m[0], 0.2), "sin voz no baja: {m:?}");
+        let (m, _) = mix(on, &[Game, Chat, Media, Aux]);
+        assert!(near(m[0], low) && near(m[1], 0.2) && near(m[2], 0.2) && near(m[3], 0.2), "{m:?}");
+        let (m, _) = mix(|s| { on(s); s.ducking.media = true }, &[Game, Chat, Media]);
+        assert!(near(m[0], low) && near(m[2], low), "{m:?}");
+        let (m, _) = mix(|_| {}, &[Game, Chat]);
+        assert!(near(m[0], 0.2), "apagado de fábrica: {m:?}");
+        let (m, _) = mix(|s| { on(s); s.channel_mut(Chat).muted = true }, &[Game, Chat]);
+        assert!(near(m[0], 0.2), "con el chat silenciado no baja: {m:?}");
+    }
+
+    #[test]
+    fn ducking_does_not_touch_the_stream_mix() {
+        let (m, stream) = mix(
+            |s| {
+                s.ducking.enabled = true;
+                s.streamer.enabled = true;
+                s.streamer.device = Some("obs".into());
+            },
+            &[Channel::Game, Channel::Chat],
+        );
+        assert!(m[0] < 0.1 && (stream[0] - 0.2).abs() < 0.015, "{m:?} {stream:?}");
+    }
+
+    /// Un canal con salida propia sale por su cola con todo aplicado y deja la mezcla general.
+    #[test]
+    fn a_channel_with_its_own_output_leaves_the_main_mix() {
+        let mut s = Settings::default();
+        s.channel_mut(Channel::Media).volume = 0.5;
+        s.master_volume = 0.5;
+        s.streamer.enabled = true;
+        s.streamer.device = Some("obs".into());
+        let shared = Shared::new(s);
+        shared.channel_output.write()[Channel::Media.index()] = Some("altavoces".into());
+        let src = [Channel::Game, Channel::Media].map(|ch| Source::new(0, None, "prueba".into(), ch));
+        let mut mixer = Mixer::new();
+        let (mut out, mut own) = (vec![0.0; 960], vec![0.0; 960]);
+        let tone: Vec<f32> = (0..480).flat_map(|i| [0.4 * (i as f32 * std::f32::consts::TAU / 48.0).sin(); 2]).collect();
+        let run = |mixer: &mut Mixer, out: &mut [f32], own: &mut [f32], playing: &[Arc<Source>]| {
+            for _ in 0..100 {
+                playing.iter().for_each(|s| s.fifo.push(&tone));
+                mixer.render(out, &shared, playing);
+                shared.channel_out[Channel::Media.index()].pop_into(own);
+            }
+        };
+        run(&mut mixer, &mut out, &mut own, &src[1..]);
+        assert!(peak(&out) < 1e-4, "Media ya no está en la mezcla");
+        assert!((peak(&own) - 0.4 * 0.5 * 0.5).abs() < 0.01, "volumen del canal y general: {}", peak(&own));
+        assert!((shared.meters.master.load() - peak(&own)).abs() < 0.01, "el vúmetro general la cuenta");
+        assert!((shared.meters.stream_channels[Channel::Media.index()].load() - 0.4).abs() < 0.02, "la retransmisión no cambia");
+        // Se desconecta su salida: vuelve a la mezcla.
+        shared.channel_output.write()[Channel::Media.index()] = None;
+        run(&mut mixer, &mut out, &mut own, &src[1..]);
+        assert!((peak(&out) - 0.1).abs() < 0.01, "{}", peak(&out));
+    }
+
     #[test]
     fn device_channels_leave_volume_to_windows() {
         let mut s = Settings::default();
@@ -1179,6 +1514,35 @@ mod tests {
             cap.read(100, &mut scratch, |x| max = max.max(peak(x))).unwrap();
         }
         println!("{name}: pico {:.1} dBFS", crate::dsp::lin_to_db(max));
+    }
+
+    /// Cortes y chasquidos del tono de `play_tone` (440 Hz) en la salida `RUST_SONAR_PROBE_OUT` durante
+    /// `PROBE_SECS`: en un seno limpio x[n+1] + x[n-1] = 2·cos(w)·x[n]; un salto rompe la igualdad.
+    #[test]
+    #[ignore]
+    fn probe_glitches() {
+        let _com = ComGuard::init();
+        let id = std::env::var("RUST_SONAR_PROBE_OUT").expect("falta RUST_SONAR_PROBE_OUT con el ID de la salida");
+        let secs: u64 = std::env::var("PROBE_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(10);
+        let (dev, name, _) = wasapi::get_device(Some(&id), eRender).unwrap();
+        let mut cap = CaptureStream::loopback(&dev).unwrap();
+        let ch = cap.channels();
+        let (mut scratch, mut x, t) = (Vec::new(), Vec::new(), Instant::now());
+        while t.elapsed() < Duration::from_secs(secs) {
+            cap.read(100, &mut scratch, |s| x.extend(s.iter().step_by(ch).copied())).unwrap();
+        }
+        let amp = peak(&x);
+        let k = 2.0 * (std::f32::consts::TAU * 440.0 / SAMPLE_RATE as f32).cos();
+        let mut last = 0;
+        let mut glitches = 0;
+        for i in 1..x.len() - 1 {
+            // Los del mismo sitio (5 ms) son uno solo.
+            if (x[i + 1] + x[i - 1] - k * x[i]).abs() > amp * 0.05 && i > last + 240 {
+                glitches += 1;
+                last = i;
+            }
+        }
+        println!("LIMPIEZA {name}: {glitches} saltos en {:.1} s, pico {:.1} dBFS", x.len() as f32 / SAMPLE_RATE as f32, crate::dsp::lin_to_db(amp));
     }
 
     /// ¿Vuelve a sonar en algún sitio lo que sale por el micro virtual? Reproduce pitidos en

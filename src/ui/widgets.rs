@@ -1,6 +1,7 @@
 //! Widgets dibujados a mano para que la app no parezca "egui por defecto": fader de mesa de
 //! mezclas, vúmetro de LEDs, interruptor animado, botones de icono, slider de ChatMix, tarjetas…
 
+use super::glass;
 use super::logo_shape::{LOGO_BARS, LOGO_HW, LOGO_RING};
 use super::theme::{self, *};
 use crate::state::DeviceInfo;
@@ -29,60 +30,84 @@ pub fn card_with_margin<R>(
     margin: i8,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
-    let stroke = match (selected, accent) {
-        (true, Some(c)) => Stroke::new(1.5, c.gamma_multiply(0.85)),
-        _ => Stroke::new(1.0, BORDER),
-    };
+    // El cristal va debajo del contenido, pero su tamaño solo se sabe después: se reserva el sitio.
+    let back = ui.painter().add(egui::Shape::Noop);
     let resp = egui::Frame::new()
-        .fill(SURFACE)
-        .stroke(stroke)
+        .stroke(Stroke::new(1.0, Color32::TRANSPARENT))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(margin))
         .show(ui, |ui| ui.vertical(add).inner);
-    // Brillo fino en el borde de arriba, como una tarjeta iluminada desde encima. El color del canal
-    // ya va en la cabecera de cada tarjeta: el marco queda neutro.
-    top_highlight(ui, resp.response.rect, 16.0);
+    // El color del canal ya va en la cabecera de cada tarjeta: el marco queda neutro salvo elegida.
+    let edge = accent.filter(|_| selected);
+    ui.painter().set(back, surface(resp.response.rect, 16, false, edge));
     resp
 }
 
-/// Línea clara en el borde superior de `rect` (tarjetas, elemento elegido del menú…).
-pub fn top_highlight(ui: &Ui, rect: Rect, radius: f32) {
-    let y = rect.top() + 0.5;
-    ui.painter().line_segment([pos2(rect.left() + radius, y), pos2(rect.right() - radius, y)], Stroke::new(1.0, HIGHLIGHT));
+/// Superficie de un elemento elegido (menú, pestañas): más clara que la de las tarjetas.
+pub fn selected_surface(ui: &Ui, rect: Rect, radius: u8) {
+    ui.painter().add(surface(rect, radius, true, None));
 }
 
-/// Superficie de un elemento elegido (menú, pestañas): gris con borde y brillo arriba.
-pub fn selected_surface(ui: &Ui, rect: Rect, radius: u8) {
-    let p = ui.painter();
-    p.rect_filled(rect.translate(vec2(0.0, 1.0)), CornerRadius::same(radius), Color32::from_black_alpha(120));
-    p.rect_filled(rect, CornerRadius::same(radius), SURFACE_3);
-    p.rect_stroke(rect, CornerRadius::same(radius), Stroke::new(1.0, BORDER_STRONG), StrokeKind::Inside);
-    top_highlight(ui, rect, radius as f32);
+/// Fondo de una tarjeta o de un elemento elegido según el tema: panel de cristal o superficie lisa.
+fn surface(rect: Rect, radius: u8, selected: bool, edge: Option<Color32>) -> egui::Shape {
+    use egui::Shape;
+    let c = pal();
+    if c.glass {
+        return glass::pane(rect, radius as f32, if selected { 1.7 } else { 1.0 }, edge);
+    }
+    let r = CornerRadius::same(radius);
+    if c.light {
+        // Elegido: gris suave, sin sombra (el menú ya es blanco). Tarjeta: sombra difusa, casi sin borde.
+        if selected {
+            return Shape::rect_filled(rect, r, c.surface_3);
+        }
+        let shadow = egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_black_alpha(14) };
+        let stroke = edge.map_or(Stroke::new(1.0, c.border), |e| Stroke::new(1.5, e));
+        return Shape::Vec(vec![shadow.as_shape(rect, r).into(), Shape::rect_filled(rect, r, c.surface), Shape::rect_stroke(rect, r, stroke, StrokeKind::Inside)]);
+    }
+    let fill = if selected { c.surface_3 } else { c.surface };
+    let stroke = match edge {
+        Some(e) => Stroke::new(1.5, e.gamma_multiply(0.85)),
+        None => Stroke::new(1.0, if selected { c.border_strong } else { c.border }),
+    };
+    let mut shapes = Vec::new();
+    // La sombra bajo una tarjeta no se distinguiría del fondo.
+    if selected {
+        shapes.push(Shape::rect_filled(rect.translate(vec2(0.0, 1.0)), r, c.shadow));
+    }
+    shapes.push(Shape::rect_filled(rect, r, fill));
+    shapes.push(Shape::rect_stroke(rect, r, stroke, StrokeKind::Inside));
+    // Brillo fino arriba, como iluminada desde encima.
+    let (y, inset) = (rect.top() + 0.5, radius as f32);
+    shapes.push(Shape::line_segment([pos2(rect.left() + inset, y), pos2(rect.right() - inset, y)], Stroke::new(1.0, c.highlight)));
+    Shape::Vec(shapes)
 }
 
 /// Título de sección con icono y subtítulo opcional.
 pub fn section_header(ui: &mut Ui, icon: &str, title: &str, subtitle: Option<&str>) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(icon).font(theme::icon(18.0)).color(TEXT_2));
-        ui.label(RichText::new(title).font(semibold(15.0)).color(TEXT));
+        ui.label(RichText::new(icon).font(theme::icon(18.0)).color(pal().text_2));
+        ui.label(RichText::new(title).font(semibold(15.0)).color(pal().text));
     });
     if let Some(sub) = subtitle {
-        ui.label(RichText::new(sub).size(12.5).color(TEXT_3));
+        ui.label(RichText::new(sub).size(12.5).color(pal().text_3));
     }
     ui.add_space(6.0);
 }
 
 /// Etiqueta pequeña en monoespaciada para separar grupos (menú, tarjetas).
 pub fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(mono(11.5)).color(TEXT_3));
+    ui.label(RichText::new(text).font(mono(11.5)).color(pal().text_3));
 }
 
 /// Icono dentro de un cuadrado redondeado teñido del color del canal.
 pub fn badge_icon(ui: &mut Ui, icon: &str, color: Color32, size: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same((size * 0.28) as u8), color.gamma_multiply(0.16));
-    p.text(rect.center(), Align2::CENTER_CENTER, icon, theme::icon(size * 0.56), color);
+    p.rect_filled(rect, CornerRadius::same((size * 0.28) as u8), vivid(color).gamma_multiply(0.16));
+    // La fuente de iconos no tiene cifras: un número saldría invisible.
+    let font = if icon.is_ascii() { semibold(size * 0.56) } else { theme::icon(size * 0.56) };
+    p.text(rect.center(), Align2::CENTER_CENTER, icon, font, color);
     resp
 }
 
@@ -92,8 +117,8 @@ pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let size = vec2(galley.size().x + 26.0, 22.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(11), color.gamma_multiply(0.14));
-    p.circle_filled(pos2(rect.left() + 11.0, rect.center().y), 3.0, color);
+    p.rect_filled(rect, CornerRadius::same(11), vivid(color).gamma_multiply(0.14));
+    p.circle_filled(pos2(rect.left() + 11.0, rect.center().y), 3.0, vivid(color));
     p.galley(pos2(rect.left() + 19.0, rect.center().y - galley.size().y / 2.0), galley, color);
     resp
 }
@@ -110,7 +135,7 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, accent:
     let bg = if active {
         accent.gamma_multiply(0.18)
     } else if hovered {
-        SURFACE_3
+        pal().surface_3
     } else {
         Color32::TRANSPARENT
     };
@@ -118,9 +143,9 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, accent:
     let color = if active {
         accent
     } else if hovered {
-        TEXT
+        pal().text
     } else {
-        TEXT_2
+        pal().text_2
     };
     p.text(rect.center(), Align2::CENTER_CENTER, icon, theme::icon(17.0), color);
     if hovered {
@@ -131,8 +156,8 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tooltip: &str, active: bool, accent:
 
 /// Botón principal (relleno de acento).
 pub fn primary_button(ui: &mut Ui, icon: &str, label: &str) -> Response {
-    let text = RichText::new(format!("{icon}  {label}")).font(medium(13.5)).color(BG);
-    ui.add(egui::Button::new(text).fill(ACCENT).corner_radius(CornerRadius::same(8)).min_size(vec2(0.0, 32.0)))
+    let text = RichText::new(format!("{icon}  {label}")).font(medium(13.5)).color(pal().on_accent);
+    ui.add(egui::Button::new(text).fill(pal().accent).corner_radius(CornerRadius::same(8)).min_size(vec2(0.0, 32.0)))
 }
 
 /// Botón secundario (superficie con borde).
@@ -141,8 +166,8 @@ pub fn secondary_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> 
     ui.add_enabled(
         enabled,
         egui::Button::new(text)
-            .fill(SURFACE_2)
-            .stroke(Stroke::new(1.0, BORDER_STRONG))
+            .fill(pal().surface_2)
+            .stroke(Stroke::new(1.0, pal().border_strong))
             .corner_radius(CornerRadius::same(8))
             .min_size(vec2(0.0, 32.0)),
     )
@@ -150,11 +175,11 @@ pub fn secondary_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> 
 
 /// Botón para acciones que borran cosas (rojo suave con borde rojo).
 pub fn danger_button(ui: &mut Ui, icon: &str, label: &str) -> Response {
-    let text = RichText::new(format!("{icon}  {label}")).font(medium(13.5)).color(DANGER);
+    let text = RichText::new(format!("{icon}  {label}")).font(medium(13.5)).color(pal().danger);
     ui.add(
         egui::Button::new(text)
-            .fill(DANGER.gamma_multiply(0.10))
-            .stroke(Stroke::new(1.0, DANGER.gamma_multiply(0.55)))
+            .fill(pal().danger.gamma_multiply(0.10))
+            .stroke(Stroke::new(1.0, pal().danger.gamma_multiply(0.55)))
             .corner_radius(CornerRadius::same(8))
             .min_size(vec2(0.0, 32.0)),
     )
@@ -173,10 +198,12 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
     let p = ui.painter();
-    let track = lerp_color(SURFACE_3, ACCENT, t);
+    // En claro, apagado: carril gris y botón blanco, como el encendido.
+    let off = if pal().light { pal().border_strong } else { pal().surface_3 };
+    let track = lerp_color(off, pal().accent, t);
     p.rect_filled(rect, CornerRadius::same(11), track);
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-    p.circle_filled(pos2(x, rect.center().y), 8.0, if *on { BG } else { TEXT_2 });
+    p.circle_filled(pos2(x, rect.center().y), 8.0, if *on || pal().light { pal().on_accent } else { pal().text_2 });
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -191,9 +218,9 @@ pub fn toggle_row(ui: &mut Ui, on: &mut bool, title: &str, subtitle: &str) -> Re
         let text_w = (ui.available_width() - 56.0).max(80.0);
         ui.vertical(|ui| {
             ui.set_max_width(text_w);
-            ui.label(RichText::new(title).font(medium(13.5)).color(TEXT));
+            ui.label(RichText::new(title).font(medium(13.5)).color(pal().text));
             if !subtitle.is_empty() {
-                ui.label(RichText::new(subtitle).size(12.0).color(TEXT_3));
+                ui.label(RichText::new(subtitle).size(12.0).color(pal().text_3));
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -236,13 +263,13 @@ pub fn fader(ui: &mut Ui, value: &mut f32, color: Color32, height: f32, dimmed: 
     for i in 0..=4 {
         let y = track.bottom() - track.height() * i as f32 / 4.0;
         let w = if i % 2 == 0 { 6.0 } else { 3.0 };
-        p.line_segment([pos2(track.left() - 6.0 - w, y), pos2(track.left() - 6.0, y)], Stroke::new(1.0, BORDER_STRONG));
+        p.line_segment([pos2(track.left() - 6.0 - w, y), pos2(track.left() - 6.0, y)], Stroke::new(1.0, pal().border_strong));
     }
-    p.rect_filled(track, CornerRadius::same(3), SURFACE_3);
+    p.rect_filled(track, CornerRadius::same(3), pal().surface_3);
     let y = track.bottom() - track.height() * *value;
-    let fill_color = if dimmed { TEXT_3 } else { color };
+    let fill_color = if dimmed { pal().text_3 } else { vivid(color) };
     let fill = Rect::from_min_max(pos2(track.left(), y), track.right_bottom());
-    if !dimmed && *value > 0.0 {
+    if !dimmed && *value > 0.0 && !pal().light {
         // Brillo alrededor del relleno, como las líneas de una gráfica con resplandor.
         for (grow, alpha) in [(7.0, 0.05), (4.0, 0.09), (2.0, 0.16)] {
             p.rect_filled(fill.expand(grow), CornerRadius::same((3.0 + grow) as u8), fill_color.gamma_multiply(alpha));
@@ -252,9 +279,13 @@ pub fn fader(ui: &mut Ui, value: &mut f32, color: Color32, height: f32, dimmed: 
 
     // Tirador: rectángulo claro con sombra y una línea del color del canal.
     let thumb = Rect::from_center_size(pos2(track.center().x, y), vec2(30.0, 14.0));
-    p.rect_filled(thumb.translate(vec2(0.0, 2.0)), CornerRadius::same(4), Color32::from_black_alpha(90));
-    let thumb_fill = if resp.hovered() || resp.dragged() { Color32::WHITE } else { thumb_color() };
+    p.rect_filled(thumb.translate(vec2(0.0, 2.0)), CornerRadius::same(4), pal().shadow);
+    let thumb_fill = if resp.hovered() || resp.dragged() { Color32::WHITE } else { pal().thumb };
     p.rect_filled(thumb, CornerRadius::same(4), thumb_fill);
+    if pal().light {
+        // Blanco sobre blanco: el borde lo separa de la tarjeta.
+        p.rect_stroke(thumb, CornerRadius::same(4), Stroke::new(1.0, if resp.hovered() { pal().text_3 } else { pal().border_strong }), StrokeKind::Inside);
+    }
     p.line_segment(
         [pos2(thumb.left() + 7.0, thumb.center().y), pos2(thumb.right() - 7.0, thumb.center().y)],
         Stroke::new(2.0, fill_color),
@@ -262,18 +293,19 @@ pub fn fader(ui: &mut Ui, value: &mut f32, color: Color32, height: f32, dimmed: 
     resp
 }
 
-fn thumb_color() -> Color32 {
-    Color32::from_rgb(0xe2, 0xe2, 0xe2)
-}
-
 fn led_color(frac: f32) -> Color32 {
     if frac > 0.9 {
-        DANGER
+        vivid(pal().danger)
     } else if frac > 0.72 {
-        WARN
+        vivid(pal().warn)
     } else {
-        OK
+        vivid(pal().ok)
     }
+}
+
+/// LED apagado: en claro, gris; teñido parecía encendido a medias.
+fn unlit(c: Color32) -> Color32 {
+    if pal().light { pal().surface_3 } else { c.gamma_multiply(0.10) }
 }
 
 /// Vúmetro vertical de LEDs (verde → ámbar → rojo). `level` en 0..1 (escala dB ya aplicada).
@@ -290,7 +322,7 @@ pub fn vmeter(ui: &mut Ui, level: f32, height: f32) {
         let seg = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), seg_h));
         let c = led_color(frac);
         let lit = frac <= level;
-        p.rect_filled(seg, CornerRadius::same(1), if lit { c } else { c.gamma_multiply(0.10) });
+        p.rect_filled(seg, CornerRadius::same(1), if lit { c } else { unlit(c) });
     }
 }
 
@@ -305,8 +337,8 @@ pub fn hmeter(ui: &mut Ui, level: f32, width: f32, color: Option<Color32>) {
         let frac = (i as f32 + 0.5) / n as f32;
         let x = rect.left() + i as f32 * (seg_w + gap);
         let seg = Rect::from_min_size(pos2(x, rect.top()), vec2(seg_w, rect.height()));
-        let c = color.unwrap_or_else(|| led_color(frac));
-        p.rect_filled(seg, CornerRadius::same(1), if frac <= level { c } else { c.gamma_multiply(0.10) });
+        let c = color.map_or_else(|| led_color(frac), vivid);
+        p.rect_filled(seg, CornerRadius::same(1), if frac <= level { c } else { unlit(c) });
     }
 }
 
@@ -343,7 +375,7 @@ pub fn chatmix_slider(ui: &mut Ui, value: &mut f32, game: Color32, chat: Color32
     let dim = |c: Color32| if enabled { c } else { c.gamma_multiply(0.35) };
     // Degradado con una malla de 2 colores.
     let mut mesh = egui::Mesh::default();
-    let (a, b) = (dim(game), dim(chat));
+    let (a, b) = (dim(vivid(game)), dim(vivid(chat)));
     let tl = track.left_top();
     let br = track.right_bottom();
     mesh.colored_vertex(tl, a);
@@ -353,12 +385,15 @@ pub fn chatmix_slider(ui: &mut Ui, value: &mut f32, game: Color32, chat: Color32
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     p.add(mesh);
-    p.line_segment([pos2(track.center().x, rect.top() + 4.0), pos2(track.center().x, rect.bottom() - 4.0)], Stroke::new(1.0, TEXT_3));
+    p.line_segment([pos2(track.center().x, rect.top() + 4.0), pos2(track.center().x, rect.bottom() - 4.0)], Stroke::new(1.0, pal().text_3));
 
     let x = track.left() + (*value * 0.5 + 0.5) * track.width();
     let knob = pos2(x, track.center().y);
-    p.circle_filled(knob + vec2(0.0, 1.5), 9.0, Color32::from_black_alpha(90));
-    p.circle_filled(knob, 9.0, if enabled { Color32::WHITE } else { TEXT_3 });
+    p.circle_filled(knob + vec2(0.0, 1.5), 9.0, pal().shadow);
+    p.circle_filled(knob, 9.0, if enabled { Color32::WHITE } else { pal().text_3 });
+    if pal().light {
+        p.circle_stroke(knob, 9.0, Stroke::new(1.0, pal().border_strong));
+    }
     p.circle_filled(knob, 3.0, lerp_color(a, b, *value * 0.5 + 0.5));
     resp
 }
@@ -382,7 +417,7 @@ pub fn device_combo(
         Some(id) => devices.iter().find(|d| &d.id == id).map(|d| d.name.clone()).unwrap_or(tr!("(no disponible)", "(not available)").into()),
     };
     egui::ComboBox::from_id_salt(id)
-        .selected_text(RichText::new(format!("{icon}  {name}")).color(TEXT))
+        .selected_text(RichText::new(format!("{icon}  {name}")).color(pal().text))
         .width(width)
         .truncate()
         .show_ui(ui, |ui| {
@@ -396,32 +431,47 @@ pub fn device_combo(
 /// Mensaje con icono (info / aviso / error / ok).
 pub fn notice(ui: &mut Ui, icon: &str, color: Color32, text: &str) {
     egui::Frame::new()
-        .fill(color.gamma_multiply(0.10))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
+        .fill(vivid(color).gamma_multiply(0.10))
+        .stroke(Stroke::new(1.0, vivid(color).gamma_multiply(0.35)))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(10, 7))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon).font(theme::icon(15.0)).color(color));
-                ui.label(RichText::new(text).size(12.5).color(TEXT));
+                ui.label(RichText::new(text).size(12.5).color(pal().text));
             });
         });
 }
 
-/// Logotipo: anillo con tres barras de onda, en blanco. Dibujado, sin imágenes; es el mismo dibujo
+/// Como `widgets::notice`, pero el texto salta de línea (los avisos largos no ensanchan la tarjeta).
+pub fn wrapped_notice(ui: &mut Ui, icon: &str, color: Color32, text: &str) {
+    egui::Frame::new()
+        .fill(vivid(color).gamma_multiply(0.10))
+        .stroke(Stroke::new(1.0, vivid(color).gamma_multiply(0.35)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.label(RichText::new(icon).font(theme::icon(15.0)).color(color));
+                ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal().text)).wrap());
+            });
+        });
+}
+
+/// Logotipo: anillo con tres barras de onda, del color del texto. Dibujado, sin imágenes; es el mismo dibujo
 /// que el icono de la app (`logo_coverage`).
 pub fn logo(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter();
     let k = size / 64.0;
     let c = rect.center();
-    p.circle_stroke(c, LOGO_RING * k, Stroke::new(2.0 * LOGO_HW * k, TEXT));
+    p.circle_stroke(c, LOGO_RING * k, Stroke::new(2.0 * LOGO_HW * k, pal().text));
     for (x, h) in LOGO_BARS {
         let x = c.x + x * k;
         let (top, bottom) = (pos2(x, c.y - h * k), pos2(x, c.y + h * k));
-        p.line_segment([top, bottom], Stroke::new(2.0 * LOGO_HW * k, TEXT));
-        p.circle_filled(top, LOGO_HW * k, TEXT);
-        p.circle_filled(bottom, LOGO_HW * k, TEXT);
+        p.line_segment([top, bottom], Stroke::new(2.0 * LOGO_HW * k, pal().text));
+        p.circle_filled(top, LOGO_HW * k, pal().text);
+        p.circle_filled(bottom, LOGO_HW * k, pal().text);
     }
 }
 
@@ -433,7 +483,7 @@ pub fn truncated(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> Response {
 /// Punto de actividad (encendido si `on`).
 pub fn activity_dot(ui: &mut Ui, on: bool, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-    ui.painter().circle_filled(rect.center(), 3.5, if on { color } else { BORDER_STRONG });
+    ui.painter().circle_filled(rect.center(), 3.5, if on { vivid(color) } else { pal().border_strong });
 }
 
 /// Borde de un rect (útil para zonas de soltar).
@@ -442,5 +492,5 @@ pub fn outline(ui: &Ui, rect: Rect, color: Color32) {
 }
 
 pub fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
-    ui.painter().layout_no_wrap(text.to_owned(), font, TEXT).size().x
+    ui.painter().layout_no_wrap(text.to_owned(), font, pal().text).size().x
 }

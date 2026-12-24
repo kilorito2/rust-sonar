@@ -1,21 +1,22 @@
 //! Cadena del micrófono:
 //!
 //! ```text
-//! micro ─► ganancia ─► RNNoise (supresión + VAD) ─► puerta por voz ─► puerta por nivel ─► EQ ─► compresor ─► volumen ─┬─► cable virtual
-//!                                                                                                              ├─► escucha (auriculares)
-//!                                                                                                              └─► retransmisión (modo streamer)
+//! micro ─► ganancia ─► RNNoise (supresión + VAD) ─► puerta por voz ─► puerta por nivel ─► EQ ─► compresor ─► limitador ─► volumen ─┬─► cable virtual
+//!                                                                                                                            ├─► escucha (auriculares)
+//!                                                                                                                            └─► retransmisión (modo streamer)
 //! ```
 //!
 //! La salida va a un dispositivo de reproducción (p. ej. "CABLE Input" de VB-Cable); en Discord se elige
 //! su pareja de grabación ("CABLE Output") como micrófono.
 
 use super::fifo::Fifo;
+use super::engine::Picker;
 use super::wasapi::{self, CaptureStream, ComGuard, RenderStream};
-use crate::config::{MicSettings, SAMPLE_RATE};
+use crate::config::{MicSettings, PriorityList, SAMPLE_RATE, Settings};
 use crate::dsp::compressor::{Compressor, CompressorParams};
 use crate::dsp::biquad::{Biquad, Coeffs};
-use crate::dsp::{SmoothedGain, db_to_lin, eq::Equalizer, gate::NoiseGate, gate::VoiceFloor, peak};
-use crate::state::Shared;
+use crate::dsp::{SmoothedGain, db_to_lin, eq::Equalizer, gate::NoiseGate, gate::VoiceFloor, limiter::Limiter, peak};
+use crate::state::{Devices, Shared};
 use crate::virtual_devices as vdev;
 use nnnoiseless::DenoiseState;
 use std::sync::Arc;
@@ -32,8 +33,21 @@ pub fn spawn(shared: Arc<Shared>) {
     thread::Builder::new().name("micro".into()).spawn(move || supervisor(shared)).unwrap();
 }
 
-/// Arranca/para la cadena según la configuración (activado, dispositivos elegidos).
+/// Nunca el micro virtual por el que sale nuestra propia señal: sería un bucle.
+fn input_forbidden(s: &Settings, d: &Devices) -> Vec<String> {
+    vdev::virtual_mic_input(s, &d.outputs, &d.inputs).into_iter().collect()
+}
+
+fn open_input(id: &str) -> anyhow::Result<CaptureStream> {
+    let (dev, _, _) = wasapi::get_device(Some(id), eCapture)?;
+    CaptureStream::device(&dev)
+}
+
+/// Arranca/para la cadena según la configuración (activado, dispositivos elegidos) y cambia de micro
+/// cuando el que toca se desconecta o vuelve uno mejor de la lista.
 fn supervisor(shared: Arc<Shared>) {
+    let _com = ComGuard::init();
+    let mut picker = Picker::new(eCapture, PriorityList::Mic);
     while !shared.quit.load(Ordering::Relaxed) {
         let mic = shared.settings.read().mic.clone();
         if mic.enabled && shared.paused.load(Ordering::Relaxed) {
@@ -62,17 +76,30 @@ fn supervisor(shared: Arc<Shared>) {
             shared.meters.mic_in.store(0.0);
             shared.meters.mic_out.store(0.0);
             shared.meters.mic_vad.store(0.0);
+            shared.meters.mic_limit.store(0.0);
             shared.mic_wake.wait(Duration::from_secs(2));
             continue;
         }
+        picker.update(&shared, input_forbidden);
+        let Some(input) = picker.target().cloned() else {
+            shared.status.write().mic = trf!("Sin micro: {}", "No mic: {}", picker.why_none());
+            *shared.active_mic.write() = None;
+            shared.meters.mic_in.store(0.0);
+            shared.meters.mic_out.store(0.0);
+            shared.mic_wake.wait(Duration::from_secs(1));
+            continue;
+        };
 
         let stop = Arc::new(AtomicBool::new(false));
         let fifo = Arc::new(Fifo::new(1, OUT_LATENCY_FRAMES));
+        let opened = Arc::new(AtomicBool::new(false));
+        let captured = Arc::new(AtomicBool::new(true));
 
-        let (s, st, f) = (shared.clone(), stop.clone(), fifo.clone());
-        let input_dev = mic.input_device.clone();
+        let (s, st, f, op, ok) = (shared.clone(), stop.clone(), fifo.clone(), opened.clone(), captured.clone());
+        let (id, name) = (input.id.clone(), picker.describe());
         let cap = thread::spawn(move || {
-            if let Err(e) = capture_chain(&s, &st, &f, input_dev.as_deref()) {
+            if let Err(e) = capture_chain(&s, &st, &f, &id, &name, &op) {
+                ok.store(false, Ordering::Relaxed);
                 s.status.write().mic = trf!("Error en el micro: {e:#}", "Microphone error: {e:#}");
                 st.store(true, Ordering::Relaxed);
             }
@@ -92,8 +119,22 @@ fn supervisor(shared: Arc<Shared>) {
         while !stop.load(Ordering::Relaxed) && !shared.quit.load(Ordering::Relaxed) {
             let now = shared.settings.read().mic.clone();
             let paused = shared.paused.load(Ordering::Relaxed);
-            if paused || !now.enabled || now.input_device != mic.input_device || now.output_device != mic.output_device {
+            if paused || !now.enabled || now.output_device != mic.output_device {
                 break;
+            }
+            picker.update(&shared, input_forbidden);
+            match picker.target() {
+                Some(t) if t.id != input.id => {
+                    // Antes de soltar el que funciona se comprueba que el otro se deja abrir: si no,
+                    // te cortaría la voz cada pocos segundos para nada.
+                    let id = t.id.clone();
+                    match open_input(&id) {
+                        Ok(_) => break,
+                        Err(_) => picker.failed(&id),
+                    }
+                }
+                Some(_) => {}
+                None => break,
             }
             if shared.mic_wanted.load(Ordering::Relaxed) {
                 unused_since = None;
@@ -105,35 +146,22 @@ fn supervisor(shared: Arc<Shared>) {
         stop.store(true, Ordering::Relaxed);
         let _ = cap.join();
         let _ = out.join();
+        if !captured.load(Ordering::Relaxed) {
+            if opened.load(Ordering::Relaxed) { picker.lost() } else { picker.failed(&input.id) }
+        }
         shared.monitor.clear();
         shared.stream_mic.clear();
         thread::sleep(Duration::from_millis(300));
     }
 }
 
-/// Abre el micrófono físico. Nunca el micro virtual por el que sale nuestra propia señal (sería un
-/// bucle): si el predeterminado de Windows es ese, se busca uno real.
-fn open_input(shared: &Shared, wanted: Option<&str>) -> anyhow::Result<(CaptureStream, String, String)> {
-    let outputs = wasapi::list_devices(eRender)?;
-    let inputs = wasapi::list_devices(eCapture)?;
-    let virtual_in = vdev::virtual_mic_input(&shared.settings.read(), &outputs, &inputs);
-    let (mut dev, mut name, mut id) = wasapi::get_device(wanted, eCapture)?;
-    if Some(&id) == virtual_in.as_ref() || (wanted.is_none() && vdev::is_virtual_cable(&name)) {
-        if wanted.is_some() {
-            anyhow::bail!(trf!("«{name}» es el micrófono virtual; elige tu micrófono físico", "“{name}” is the virtual microphone; pick your physical microphone"));
-        }
-        let real = vdev::pick_real(&inputs, &[], None).ok_or_else(|| anyhow::anyhow!(trf!("no hay ningún micrófono físico conectado", "no physical microphone connected")))?;
-        (dev, name, id) = wasapi::get_device(Some(&real), eCapture)?;
-    }
-    Ok((CaptureStream::device(&dev)?, name, id))
-}
-
-fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, device: Option<&str>) -> anyhow::Result<()> {
+fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, id: &str, name: &str, opened: &AtomicBool) -> anyhow::Result<()> {
     let _com = ComGuard::init();
     wasapi::boost_thread_priority();
-    let (mut stream, name, id) = open_input(shared, device)?;
+    let mut stream = open_input(id)?;
+    opened.store(true, Ordering::Relaxed);
     debug_assert_eq!(stream.channels(), 1);
-    *shared.active_mic.write() = Some(id);
+    *shared.active_mic.write() = Some(id.to_string());
     shared.status.write().mic = trf!("Micro: {name}", "Mic: {name}");
 
     let mut proc = MicProcessor::new();
@@ -163,6 +191,7 @@ fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, device: Option
             proc.process(&mut frame);
             shared.meters.mic_out.store(peak(&frame));
             shared.meters.mic_vad.store(proc.last_vad);
+            shared.meters.mic_limit.store(proc.last_limit);
             fifo.push(&frame);
             if proc.cfg.monitor {
                 shared.monitor.push(&frame);
@@ -211,8 +240,11 @@ pub struct MicProcessor {
     out_gain: SmoothedGain,
     eq: Equalizer,
     compressor: Compressor,
+    limiter: Limiter,
     cfg: MicSettings,
     pub last_vad: f32,
+    /// Cuánto ha bajado el limitador en el último bloque, en dB.
+    pub last_limit: f32,
 }
 
 impl MicProcessor {
@@ -232,8 +264,10 @@ impl MicProcessor {
             out_gain: SmoothedGain::new(fs, 0.015),
             eq: Equalizer::new(1),
             compressor: Compressor::new(fs),
+            limiter: Limiter::new(fs),
             cfg: MicSettings::default(),
             last_vad: 0.0,
+            last_limit: 0.0,
         }
     }
 
@@ -285,8 +319,11 @@ impl MicProcessor {
         }
         self.eq.process(frame);
         self.compressor.process(frame, 1, &CompressorParams::VOICE, self.cfg.compressor);
-        for x in frame.iter_mut() {
-            *x = crate::dsp::soft_clip(*x);
+        self.last_limit = self.limiter.process(frame, self.cfg.limiter_db, self.cfg.limiter);
+        if !self.cfg.limiter {
+            for x in frame.iter_mut() {
+                *x = crate::dsp::soft_clip(*x);
+            }
         }
         let vol = if self.cfg.muted { 0.0 } else { self.cfg.volume };
         self.out_gain.apply(frame, 1, vol);
@@ -392,6 +429,30 @@ mod suppression_tests {
                 tail(&mixed)
             );
         }
+    }
+
+    /// Lo que oye Discord nunca pasa del techo, con todo lo demás encendido y la ganancia al máximo.
+    #[test]
+    fn limiter_is_the_last_word_of_the_whole_chain() {
+        let shout: Vec<f32> = (0..FRAME * 200).map(|i| 0.9 * (i as f32 * 0.03).sin() * if (i / 9_600) % 2 == 0 { 1.0 } else { 0.05 }).collect();
+        let loudest = |limiter: bool| {
+            let mut p = MicProcessor::new();
+            p.configure(&MicSettings { noise_suppression: false, compressor: true, gain_db: 30.0, limiter, limiter_db: -12.0, ..Default::default() });
+            let mut max = 0.0f32;
+            let mut worst = 0.0f32;
+            for c in shout.chunks_exact(FRAME) {
+                let mut f: [f32; FRAME] = c.try_into().unwrap();
+                p.process(&mut f);
+                max = max.max(peak(&f));
+                worst = worst.max(p.last_limit);
+            }
+            (max, worst)
+        };
+        let (max, reduced) = loudest(true);
+        assert!(max <= db_to_lin(-12.0) && max > db_to_lin(-13.0), "{max}");
+        assert!(reduced > 6.0, "el medidor lo cuenta: {reduced}");
+        let (max, reduced) = loudest(false);
+        assert!(max > 0.9 && reduced == 0.0, "apagado no toca nada: {max}");
     }
 
     #[test]

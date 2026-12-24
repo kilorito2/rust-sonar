@@ -2,8 +2,10 @@
 
 pub mod biquad;
 pub mod compressor;
+pub mod ducker;
 pub mod eq;
 pub mod gate;
+pub mod limiter;
 pub mod reverb;
 pub mod surround;
 

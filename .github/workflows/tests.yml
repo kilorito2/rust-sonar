@@ -1,0 +1,32 @@
+# Tests de Rust en Windows. No instala los drivers de VB-Audio ni necesita tarjeta de sonido: las
+# pruebas con hardware real están marcadas con #[ignore] y aquí no se ejecutan.
+name: Tests (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "assets/**", "build.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/tests.yml"]
+  pull_request:
+    paths: ["src/**", "assets/**", "build.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust estable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # En GitHub todo corre como administrador, justo lo que ese test comprueba que no pasa en tu PC.
+      - name: Tests
+        env:
+          RUST_SONAR_LANG: es # el Windows de GitHub está en inglés y algunos tests miran textos en español
+        run: cargo test --locked -- --skip normal_process_is_not_elevated

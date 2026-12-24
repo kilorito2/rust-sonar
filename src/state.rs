@@ -28,6 +28,8 @@ pub struct Meters {
     pub mic_in: AtomicF32,
     pub mic_out: AtomicF32,
     pub mic_vad: AtomicF32,
+    /// Cuánto está bajando el limitador del micro, en dB (0 = nada).
+    pub mic_limit: AtomicF32,
     /// Salida de la mezcla de retransmisión (modo streamer).
     pub stream: AtomicF32,
     /// Lo que manda cada canal a la retransmisión.
@@ -45,6 +47,8 @@ pub struct MetersSnapshot {
     pub mic_out: f32,
     pub mic_vad: f32,
     #[serde(default)]
+    pub mic_limit: f32,
+    #[serde(default)]
     pub stream: f32,
     #[serde(default)]
     pub stream_channels: [f32; 4],
@@ -61,6 +65,7 @@ impl Meters {
             mic_in: self.mic_in.load(),
             mic_out: self.mic_out.load(),
             mic_vad: self.mic_vad.load(),
+            mic_limit: self.mic_limit.load(),
             stream: self.stream.load(),
             stream_channels: [0, 1, 2, 3].map(|i| self.stream_channels[i].load()),
         }
@@ -75,6 +80,7 @@ impl Meters {
         self.mic_in.store(m.mic_in);
         self.mic_out.store(m.mic_out);
         self.mic_vad.store(m.mic_vad);
+        self.mic_limit.store(m.mic_limit);
         self.stream.store(m.stream);
         for (dst, v) in self.stream_channels.iter().zip(m.stream_channels) {
             dst.store(v);
@@ -126,6 +132,9 @@ pub struct Status {
     /// Estado de la salida de retransmisión (modo streamer); vacío si está apagado.
     #[serde(default)]
     pub stream: String,
+    /// Aviso de actualizaciones.
+    #[serde(default)]
+    pub update: crate::updates::UpdateStatus,
 }
 
 pub struct Shared {
@@ -136,6 +145,8 @@ pub struct Shared {
     pub meters: Meters,
     pub apps: RwLock<Vec<AppInfo>>,
     pub devices: RwLock<Devices>,
+    /// Se incrementa cuando Windows avisa de un cambio de dispositivos (ya con `devices` al día).
+    pub devices_version: AtomicU64,
     pub status: RwLock<Status>,
     pub quit: AtomicBool,
     /// El hilo de sesiones ya restauró el enrutado y los predeterminados de Windows.
@@ -149,6 +160,12 @@ pub struct Shared {
     pub device_hw_volume: [AtomicBool; 4],
     /// ID del dispositivo real por el que está sonando la mezcla (None si no hay salida).
     pub active_output: RwLock<Option<String>>,
+    /// Salida propia de cada canal: el dispositivo por el que suena ahora (None = por la general).
+    /// Mientras hay uno, el mezclador manda el canal a su cola de `channel_out` en vez de a la mezcla.
+    pub channel_output: RwLock<[Option<String>; 4]>,
+    pub channel_out: [Fifo; 4],
+    /// Despiertan al hilo de la salida propia de cada canal.
+    pub channel_wake: [Arc<Waker>; 4],
     /// ID del micrófono físico en uso.
     pub active_mic: RwLock<Option<String>>,
     /// Micro procesado hacia el mezclador, para escucharse a uno mismo (mono).
@@ -194,6 +211,11 @@ impl Shared {
             meters: Meters::default(),
             apps: RwLock::new(Vec::new()),
             devices: RwLock::new(Devices::default()),
+            devices_version: AtomicU64::new(0),
+            channel_output: Default::default(),
+            // Dos relojes distintos, como en la retransmisión.
+            channel_out: std::array::from_fn(|_| Fifo::new(2, crate::config::SAMPLE_RATE as usize * 30 / 1000)),
+            channel_wake: Default::default(),
             status: RwLock::new(Status::default()),
             quit: AtomicBool::new(false),
             cleanup_done: AtomicBool::new(false),
@@ -236,14 +258,20 @@ impl Shared {
         self.dirty.store(true, Ordering::Relaxed);
         // Los hilos del motor duermen hasta que pasa algo: un cambio de configuración también cuenta.
         self.wake.wake();
-        self.out_wake.wake();
-        self.mic_wake.wake();
+        self.wake_outputs();
         self.stream_wake.wake();
         // Atajos y aviso en pantalla (si algo se ha silenciado o activado, lo anuncia).
         if !self.mirror {
             crate::overlay::changed();
         }
         r
+    }
+
+    /// Despierta a los hilos que tienen (o esperan) un dispositivo real: puede tocarles otro.
+    pub fn wake_outputs(&self) {
+        self.out_wake.wake();
+        self.mic_wake.wake();
+        self.channel_wake.iter().for_each(|w| w.wake());
     }
 
     /// Sustituye la configuración entera (la manda la ventana, que va en otro proceso). Solo avisa

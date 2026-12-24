@@ -1,46 +1,16 @@
-//! Identidad visual de Rust Sonar: negro neutro (sin tinte azul), acento blanco y color solo en los
-//! canales, tipografía Inter con etiquetas en monoespaciada e iconos Phosphor. Todo el estilo de egui
-//! se configura aquí para que las vistas no repitan colores.
+//! Identidad visual de Rust Sonar: tipografía Inter con etiquetas en monoespaciada, iconos Phosphor y
+//! los colores del tema elegido (`palette`). Todo el estilo de egui se configura aquí para que las
+//! vistas no repitan colores.
 
 use super::icons;
 use crate::config::{Channel, EqTarget};
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, vec2};
 use std::sync::Arc;
 
-const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
-    Color32::from_rgb(r, g, b)
-}
-
-pub const BG: Color32 = rgb(0x0a, 0x0a, 0x0a);
-pub const SIDEBAR: Color32 = rgb(0x0e, 0x0e, 0x0e);
-pub const SURFACE: Color32 = rgb(0x13, 0x13, 0x13);
-pub const SURFACE_2: Color32 = rgb(0x1a, 0x1a, 0x1a);
-pub const SURFACE_3: Color32 = rgb(0x25, 0x25, 0x25);
-pub const BORDER: Color32 = rgb(0x21, 0x21, 0x21);
-pub const BORDER_STRONG: Color32 = rgb(0x33, 0x33, 0x33);
-pub const TEXT: Color32 = rgb(0xed, 0xed, 0xed);
-pub const TEXT_2: Color32 = rgb(0xa1, 0xa1, 0xa1);
-pub const TEXT_3: Color32 = rgb(0x6b, 0x6b, 0x6b);
-/// Acento neutro: botones principales, interruptores y selección van en blanco; el color queda para
-/// los canales.
-pub const ACCENT: Color32 = rgb(0xe8, 0xe8, 0xe8);
-pub const DANGER: Color32 = rgb(0xf8, 0x71, 0x71);
-pub const WARN: Color32 = rgb(0xfb, 0xbf, 0x24);
-pub const OK: Color32 = rgb(0x34, 0xd3, 0x99);
-pub const MASTER: Color32 = rgb(0xe5, 0xe5, 0xe5);
-pub const MIC: Color32 = rgb(0xf4, 0x72, 0xb6);
-/// Mezcla de retransmisión (modo streamer).
-pub const STREAM: Color32 = rgb(0xfb, 0x92, 0x3c);
-/// Brillo de arriba de tarjetas y elementos elegidos (borde superior más claro).
-pub const HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(0x16, 0x16, 0x16, 0x16);
+pub use super::palette::{Theme, pal, set, vivid};
 
 pub fn channel_color(ch: Channel) -> Color32 {
-    match ch {
-        Channel::Game => rgb(0x34, 0xd3, 0x99),
-        Channel::Chat => rgb(0x60, 0xa5, 0xfa),
-        Channel::Media => rgb(0xfb, 0xbf, 0x24),
-        Channel::Aux => rgb(0xa7, 0x8b, 0xfa),
-    }
+    pal().channels[ch.index()]
 }
 
 pub fn channel_icon(ch: Channel) -> &'static str {
@@ -55,7 +25,7 @@ pub fn channel_icon(ch: Channel) -> &'static str {
 pub fn target_color(t: EqTarget) -> Color32 {
     match t {
         EqTarget::Channel(ch) => channel_color(ch),
-        EqTarget::Mic => MIC,
+        EqTarget::Mic => pal().mic,
     }
 }
 
@@ -84,7 +54,7 @@ pub fn icon(size: f32) -> FontId {
 }
 
 /// Registra fuentes y estilo. Se llama una vez al crear la ventana.
-pub fn install(ctx: &egui::Context) {
+pub fn install(ctx: &egui::Context, theme: Theme) {
     let mut fonts = FontDefinitions::default();
     let mut add = |name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
@@ -107,7 +77,13 @@ pub fn install(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("semibold".into()), family("inter-semibold"));
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["phosphor".into()]);
     ctx.set_fonts(fonts);
+    apply(ctx, theme);
+}
 
+/// Pone los colores de `theme` en este hilo y en el estilo de egui.
+pub fn apply(ctx: &egui::Context, theme: Theme) {
+    set(theme);
+    let c = pal();
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Heading, semibold(22.0)),
@@ -127,48 +103,51 @@ pub fn install(ctx: &egui::Context) {
         sp.icon_width = 16.0;
 
         let v = &mut style.visuals;
-        *v = egui::Visuals::dark();
-        v.panel_fill = BG;
-        v.window_fill = SURFACE_2;
-        v.window_stroke = Stroke::new(1.0, BORDER_STRONG);
+        *v = if c.light { egui::Visuals::light() } else { egui::Visuals::dark() };
+        v.panel_fill = c.bg;
+        v.window_fill = c.popup;
+        v.window_stroke = Stroke::new(1.0, c.border_strong);
         v.window_corner_radius = CornerRadius::same(14);
         v.menu_corner_radius = CornerRadius::same(10);
-        v.extreme_bg_color = BG;
-        v.faint_bg_color = SURFACE_2;
-        v.code_bg_color = BG;
-        v.hyperlink_color = ACCENT;
-        v.selection.bg_fill = rgb(0x5a, 0x5a, 0x5a);
-        v.selection.stroke = Stroke::new(1.0, ACCENT);
+        v.extreme_bg_color = c.well;
+        v.faint_bg_color = c.surface_2;
+        v.code_bg_color = c.well;
+        v.hyperlink_color = c.accent;
+        v.selection.bg_fill = c.selection;
+        v.selection.stroke = Stroke::new(1.0, c.accent);
         v.slider_trailing_fill = true;
 
         let radius = CornerRadius::same(8);
         let w = &mut v.widgets;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-        w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_2);
+        w.noninteractive.bg_stroke = Stroke::new(1.0, c.border);
+        w.noninteractive.fg_stroke = Stroke::new(1.0, c.text_2);
         w.noninteractive.corner_radius = radius;
 
-        w.inactive.weak_bg_fill = SURFACE_2;
-        w.inactive.bg_fill = SURFACE_3;
-        w.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-        w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+        w.inactive.weak_bg_fill = c.surface_2;
+        // `bg_fill` pinta el tirador de los deslizadores, que va encima del carril: opaco.
+        // También pinta el carril y las casillas: en claro no puede ser el blanco de la tarjeta.
+        w.inactive.bg_fill = if c.light { c.surface_3 } else { c.solid };
+        w.inactive.bg_stroke = Stroke::new(1.0, c.border);
+        // En claro también es el borde del tirador: en negro pesaba demasiado.
+        w.inactive.fg_stroke = Stroke::new(1.0, if c.light { c.text_2 } else { c.text });
         w.inactive.corner_radius = radius;
 
-        w.hovered.weak_bg_fill = SURFACE_3;
-        w.hovered.bg_fill = BORDER_STRONG;
-        w.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
-        w.hovered.fg_stroke = Stroke::new(1.5, TEXT);
+        w.hovered.weak_bg_fill = c.surface_3;
+        w.hovered.bg_fill = c.solid_hover;
+        w.hovered.bg_stroke = Stroke::new(1.0, c.border_strong);
+        w.hovered.fg_stroke = Stroke::new(1.5, c.text);
         w.hovered.corner_radius = radius;
         w.hovered.expansion = 0.0;
 
-        w.active.weak_bg_fill = rgb(0x2c, 0x2c, 0x2c);
-        w.active.bg_fill = ACCENT;
-        w.active.bg_stroke = Stroke::new(1.0, ACCENT);
-        w.active.fg_stroke = Stroke::new(1.5, TEXT);
+        w.active.weak_bg_fill = c.pressed;
+        w.active.bg_fill = c.accent;
+        w.active.bg_stroke = Stroke::new(1.0, c.accent);
+        w.active.fg_stroke = Stroke::new(1.5, c.text);
         w.active.corner_radius = radius;
         w.active.expansion = 0.0;
 
-        w.open.weak_bg_fill = SURFACE_3;
-        w.open.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
+        w.open.weak_bg_fill = c.surface_3;
+        w.open.bg_stroke = Stroke::new(1.0, c.border_strong);
         w.open.corner_radius = radius;
     });
 }

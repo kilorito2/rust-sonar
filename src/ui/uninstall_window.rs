@@ -8,6 +8,11 @@ use eframe::egui::{self, Align, Layout, Margin, RichText, Sense, Stroke, Ui, vec
 use parking_lot::Mutex;
 use std::sync::Arc;
 
+/// Cabe en una pantalla de 768 px con la barra de tareas.
+const SIZE: [f32; 2] = [640.0, 680.0];
+/// Sitio para el aviso final y los botones, que siempre tienen que verse.
+const FOOTER: f32 = 130.0;
+
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Pending,
@@ -61,7 +66,7 @@ pub fn run(appdata: Option<String>, icon: egui::IconData) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
-            .with_inner_size([640.0, 620.0])
+            .with_inner_size(SIZE)
             .with_resizable(false)
             .with_maximize_button(false)
             .with_icon(icon),
@@ -72,7 +77,7 @@ pub fn run(appdata: Option<String>, icon: egui::IconData) -> eframe::Result {
         title,
         options,
         Box::new(move |cc| {
-            theme::install(&cc.egui_ctx);
+            theme::install(&cc.egui_ctx, settings.theme);
             let ctx = cc.egui_ctx.clone();
             let p = progress.clone();
             std::thread::spawn(move || work(&p, &ctx, port));
@@ -125,7 +130,7 @@ impl eframe::App for UninstallApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            egui::Frame::new().fill(BG).inner_margin(Margin::same(28)).show(ui, |ui| {
+            egui::Frame::new().fill(pal().bg).inner_margin(Margin::same(28)).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 self.content(ui);
             });
@@ -154,13 +159,16 @@ impl UninstallApp {
                         "Removing the program and the VB-Audio drivers it installed, leaving no trace."
                     ))
                     .size(12.5)
-                    .color(TEXT_3),
+                    .color(pal().text_3),
                 );
             });
         });
         ui.add_space(18.0);
 
-        widgets::card(ui, None, false, |ui| {
+        // Con textos largos la lista se desplaza en vez de empujar los botones fuera de la ventana.
+        let list = egui::ScrollArea::vertical().max_height(ui.available_height() - FOOTER);
+        list.show(ui, |ui| widgets::card(ui, None, false, |ui| {
+            ui.set_min_width(ui.available_width());
             let g = self.progress.lock();
             for (i, step) in g.steps.iter().enumerate() {
                 if i > 0 {
@@ -169,35 +177,35 @@ impl UninstallApp {
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(vec2(24.0, 22.0), Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| status_icon(ui, step.state));
                     ui.vertical(|ui| {
-                        let color = if step.state == State::Pending { TEXT_3 } else { TEXT };
+                        let color = if step.state == State::Pending { pal().text_3 } else { pal().text };
                         ui.label(RichText::new(&step.label).font(medium(13.5)).color(color));
                         if !step.detail.is_empty() {
-                            let color = if step.state == State::Warn { WARN } else { TEXT_3 };
+                            let color = if step.state == State::Warn { pal().warn } else { pal().text_3 };
                             ui.add(egui::Label::new(RichText::new(&step.detail).size(12.0).color(color)).wrap());
                         }
                     });
                 });
             }
-        });
+        }));
 
         ui.add_space(18.0);
         if !finished {
-            ui.label(RichText::new(tr!("No cierres esta ventana: puede tardar un minuto.", "Don't close this window: it can take a minute.")).size(12.5).color(TEXT_3));
+            ui.label(RichText::new(tr!("No cierres esta ventana: puede tardar un minuto.", "Don't close this window: it can take a minute.")).size(12.5).color(pal().text_3));
             return;
         }
         let (icon, color, text) = match (any_warn, reboot) {
             (true, _) => (
                 icons::WARNING,
-                WARN,
+                pal().warn,
                 tr!(
                     "Terminado, pero algo no se pudo quitar (mira los avisos). Reinicia el PC y, si sigue ahí, vuelve a desinstalar.",
                     "Finished, but something couldn't be removed (see the warnings). Restart the PC and, if it's still there, uninstall again."
                 ),
             ),
-            (false, true) => (icons::CHECK, OK, tr!("Listo. Reinicia el PC para que Windows termine de quitar los drivers.", "Done. Restart the PC so Windows finishes removing the drivers.")),
-            (false, false) => (icons::CHECK, OK, tr!("Listo. No queda nada de Rust Sonar ni de sus drivers.", "Done. Nothing is left of Rust Sonar or its drivers.")),
+            (false, true) => (icons::CHECK, pal().ok, tr!("Listo. Reinicia el PC para que Windows termine de quitar los drivers.", "Done. Restart the PC so Windows finishes removing the drivers.")),
+            (false, false) => (icons::CHECK, pal().ok, tr!("Listo. No queda nada de Rust Sonar ni de sus drivers.", "Done. Nothing is left of Rust Sonar or its drivers.")),
         };
-        widgets::notice(ui, icon, color, text);
+        widgets::wrapped_notice(ui, icon, color, text);
         ui.add_space(12.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if reboot || any_warn {
@@ -219,20 +227,78 @@ impl UninstallApp {
 fn status_icon(ui: &mut Ui, state: State) {
     match state {
         State::Running => {
-            ui.add(egui::Spinner::new().size(16.0).color(ACCENT));
+            ui.add(egui::Spinner::new().size(16.0).color(pal().accent));
         }
         State::Pending => {
             let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-            ui.painter().circle_stroke(rect.center(), 6.0, Stroke::new(1.5, TEXT_3));
+            ui.painter().circle_stroke(rect.center(), 6.0, Stroke::new(1.5, pal().text_3));
         }
         State::Done => {
-            ui.label(RichText::new(icons::CHECK).font(theme::icon(17.0)).color(OK));
+            ui.label(RichText::new(icons::CHECK).font(theme::icon(17.0)).color(pal().ok));
         }
         State::Skipped => {
-            ui.label(RichText::new(icons::CHECK).font(theme::icon(17.0)).color(TEXT_3));
+            ui.label(RichText::new(icons::CHECK).font(theme::icon(17.0)).color(pal().text_3));
         }
         State::Warn => {
-            ui.label(RichText::new(icons::WARNING).font(theme::icon(17.0)).color(WARN));
+            ui.label(RichText::new(icons::WARNING).font(theme::icon(17.0)).color(pal().warn));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+
+    /// Sonda visual con pasos de mentira (no desinstala nada): guarda la ventana en cada tema en
+    /// `target/desinstalar-*.bmp`. `cargo test -- --ignored uninstall_snapshots`
+    #[test]
+    #[ignore]
+    fn uninstall_snapshots() {
+        struct Shots {
+            app: UninstallApp,
+            step: usize,
+            frame: usize,
+            done: Arc<AtomicBool>,
+        }
+        // Sin `on_exit`: el de verdad borra el ejecutable.
+        impl eframe::App for Shots {
+            fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+                let theme = Theme::ALL[self.step % Theme::ALL.len()];
+                if self.frame == 0 {
+                    theme::apply(ui.ctx(), theme);
+                    ui.reset_style();
+                }
+                eframe::App::ui(&mut self.app, ui, frame);
+                ui.ctx().request_repaint();
+                self.frame += 1;
+                if self.frame == 20 {
+                    crate::ui::tests::save_shot(ui.ctx(), format!("target/desinstalar-{}.bmp", theme.id()), self.done.clone());
+                }
+                if self.done.swap(false, Relaxed) {
+                    (self.step, self.frame) = (self.step + 1, 0);
+                    if self.step == Theme::ALL.len() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+            }
+        }
+        let states = [State::Done, State::Done, State::Skipped, State::Warn, State::Running, State::Pending, State::Pending];
+        let steps = states.into_iter().enumerate().map(|(i, state)| Step { label: format!("Paso de prueba {}", i + 1), state, detail: if i == 3 { "Un aviso largo de verdad: no se pudo quitar el driver porque otro programa lo está usando; se quitará al reiniciar. ".repeat(3) } else { "Detalle del paso".into() } }).collect();
+        let app = UninstallApp { progress: Arc::new(Mutex::new(Progress { steps, finished: true, reboot: true })) };
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size(SIZE).with_active(false),
+            renderer: eframe::Renderer::Glow,
+            event_loop_builder: Some(Box::new(|b| {
+                b.with_any_thread(true);
+            })),
+            ..Default::default()
+        };
+        let run = |cc: &eframe::CreationContext<'_>| {
+            theme::install(&cc.egui_ctx, Theme::Glass);
+            Ok(Box::new(Shots { app, step: 0, frame: 0, done: Default::default() }) as Box<dyn eframe::App>)
+        };
+        eframe::run_native("Rust Sonar (sonda del desinstalador)", options, Box::new(run)).unwrap();
     }
 }

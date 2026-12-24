@@ -35,10 +35,14 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/apps/{name}", put(set_app_channel))
         .route("/api/master", patch(set_master))
         .route("/api/chatmix", put(set_chatmix))
+        .route("/api/ducking", patch(patch_ducking))
+        .route("/api/theme", put(set_theme))
         .route("/api/channels/{ch}", patch(patch_channel))
         .route("/api/channels/{ch}/eq", put(set_eq))
         .route("/api/channels/{ch}/eq/preset/{name}", post(set_eq_preset))
         .route("/api/mic", patch(patch_mic))
+        .route("/api/priority", get(priorities))
+        .route("/api/priority/{list}", axum::routing::put(set_priority))
         .route("/api/streamer", patch(patch_streamer))
         .route("/api/streamer/channels/{ch}", patch(patch_stream_send))
         .route("/api/setup", post(auto_setup))
@@ -53,6 +57,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/ui/settings", put(ui_settings))
         .route("/api/ui/hotkeys/pause", post(pause_hotkeys))
         .route("/api/ui/overlay/preview", post(preview_overlay))
+        .route("/api/ui/update/check", post(check_update))
         // Modo remoto: QR, clientes conectados y regenerar token. Solo en este listener (127.0.0.1).
         .route("/api/ui/remote", get(crate::remote::ui_remote))
         .route("/api/ui/remote/regenerate", post(crate::remote::ui_regenerate))
@@ -81,6 +86,7 @@ fn full_state(sh: &Shared) -> Value {
         "status": *sh.status.read(),
         "active_output": *sh.active_output.read(),
         "active_mic": *sh.active_mic.read(),
+        "channel_output": *sh.channel_output.read(),
         "paused": sh.paused.load(std::sync::atomic::Ordering::Relaxed),
     })
 }
@@ -96,6 +102,8 @@ async fn ui_state(State(sh): State<AppState>) -> Json<Value> {
         "paused": sh.paused.load(Relaxed),
         "idle": sh.idle.load(Relaxed),
         "active_output": *sh.active_output.read(),
+        "active_mic": *sh.active_mic.read(),
+        "channel_output": *sh.channel_output.read(),
     }))
 }
 
@@ -152,6 +160,31 @@ async fn preview_overlay() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+/// POST /api/ui/update/check: botón «Buscar ahora». El resultado llega en `status.update`.
+async fn check_update(State(sh): State<AppState>) -> StatusCode {
+    crate::updates::check_now(&sh);
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct DuckingPatch {
+    enabled: Option<bool>,
+    amount_db: Option<f32>,
+    media: Option<bool>,
+}
+
+/// PATCH /api/ducking {"enabled":true,"amount_db":10,"media":false}: bajar el juego cuando hablan.
+async fn patch_ducking(State(sh): State<AppState>, Json(b): Json<DuckingPatch>) -> ApiResult {
+    use crate::config::DuckingSettings as D;
+    sh.update(|s| {
+        let d = &mut s.ducking;
+        if let Some(v) = b.enabled { d.enabled = v }
+        if let Some(v) = b.amount_db { d.amount_db = v.clamp(D::MIN_DB, D::MAX_DB) }
+        if let Some(v) = b.media { d.media = v }
+    });
+    Ok(Json(json!(sh.settings.read().ducking)))
+}
+
 async fn state(State(sh): State<AppState>) -> Json<Value> {
     Json(full_state(&sh))
 }
@@ -195,6 +228,18 @@ pub(crate) async fn set_master(State(sh): State<AppState>, Json(b): Json<Channel
 pub(crate) struct ChatMixBody {
     value: Option<f32>,
     enabled: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct ThemeBody {
+    theme: String,
+}
+
+/// PUT /api/theme {"theme":"glass"|"dark"|"light"}
+async fn set_theme(State(sh): State<AppState>, Json(b): Json<ThemeBody>) -> Result<StatusCode, StatusCode> {
+    let theme = crate::ui::palette::Theme::from_id(&b.theme).ok_or(StatusCode::BAD_REQUEST)?;
+    sh.update(|s| s.theme = theme);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// PUT /api/chatmix {"value":-0.5}   (-1 = todo juego, 1 = todo chat)
@@ -359,6 +404,8 @@ pub(crate) struct MicPatch {
     gate_enabled: Option<bool>,
     gate_threshold_db: Option<f32>,
     compressor: Option<bool>,
+    limiter: Option<bool>,
+    limiter_db: Option<f32>,
     monitor: Option<bool>,
     monitor_volume: Option<f32>,
 }
@@ -378,10 +425,80 @@ pub(crate) async fn patch_mic(State(sh): State<AppState>, Json(b): Json<MicPatch
         if let Some(v) = b.gate_enabled { m.gate_enabled = v }
         if let Some(v) = b.gate_threshold_db { m.gate_threshold_db = v.clamp(-90.0, 0.0) }
         if let Some(v) = b.compressor { m.compressor = v }
+        if let Some(v) = b.limiter { m.limiter = v }
+        if let Some(v) = b.limiter_db { m.limiter_db = v.clamp(crate::dsp::limiter::MIN_DB, crate::dsp::limiter::MAX_DB) }
         if let Some(v) = b.monitor { m.monitor = v }
         if let Some(v) = b.monitor_volume { m.monitor_volume = v.clamp(0.0, 1.0) }
     });
     Ok(Json(full_state(&sh)))
+}
+
+/// GET /api/priority: cada lista en orden, con lo conectado y lo que está en uso.
+async fn priorities(State(sh): State<AppState>) -> Json<Value> {
+    use crate::config::PriorityList;
+    let devices = sh.devices.read().clone();
+    let (out, mic, own) = (sh.active_output.read().clone(), sh.active_mic.read().clone(), sh.channel_output.read().clone());
+    let s = sh.settings.read();
+    let lists = PriorityList::ALL.map(|list| {
+        let (known, active) = match list {
+            PriorityList::Output => (&devices.outputs, &out),
+            PriorityList::Mic => (&devices.inputs, &mic),
+            PriorityList::Channel(ch) => (&devices.outputs, &own[ch.index()]),
+        };
+        let l = s.priority(list);
+        let order: Vec<String> = l.iter().flatten().cloned().collect();
+        let entries: Vec<Value> = l
+            .iter()
+            .map(|id| match id {
+                None => json!({ "id": null, "name": tr!("Predeterminado de Windows", "Windows default") }),
+                Some(id) => {
+                    let found = crate::priority::find(id, known, &order, &s.device_names);
+                    json!({ "id": id, "name": found.map(|d| &d.name).or(s.device_names.get(id)), "connected": found.is_some() })
+                }
+            })
+            .collect();
+        (list.key().to_string(), json!({ "devices": entries, "active": active }))
+    });
+    Json(Value::Object(lists.into_iter().collect()))
+}
+
+#[derive(Deserialize)]
+struct PriorityBody {
+    /// IDs en orden; null o "" = «Predeterminado de Windows» (solo el primero).
+    devices: Vec<Option<String>>,
+}
+
+/// PUT /api/priority/{output|mic|game|chat|media|aux} {"devices":["<id>","<id>"]}. En un canal, una
+/// lista vacía lo devuelve a la salida general.
+async fn set_priority(State(sh): State<AppState>, Path(name): Path<String>, Json(b): Json<PriorityBody>) -> ApiResult {
+    use crate::config::PriorityList;
+    let list = PriorityList::ALL
+        .into_iter()
+        .find(|l| l.key() == name)
+        .ok_or((StatusCode::NOT_FOUND, trf!("lista desconocida: {name} (output|mic|game|chat|media|aux)", "unknown list: {name} (output|mic|game|chat|media|aux)")))?;
+    if b.devices.len() > 16 {
+        return Err((StatusCode::BAD_REQUEST, tr!("máximo 16 dispositivos", "at most 16 devices").into()));
+    }
+    let devices = sh.devices.read().clone();
+    {
+        let s = sh.settings.read();
+        let (known, forbidden) = match list {
+            PriorityList::Mic => (&devices.inputs, crate::virtual_devices::virtual_mic_input(&s, &devices.outputs, &devices.inputs).into_iter().collect()),
+            _ => (&devices.outputs, s.virtual_device_ids()),
+        };
+        for id in b.devices.iter().flatten().filter(|id| !id.is_empty()) {
+            if forbidden.contains(id) {
+                return Err((StatusCode::BAD_REQUEST, trf!("{id} es un dispositivo virtual de Rust Sonar", "{id} is one of Rust Sonar's virtual devices")));
+            }
+            // Vale también uno desconectado, si ya se conocía en esa lista.
+            if !known.iter().any(|d| &d.id == id) && !s.priority(list).contains(&Some(id.clone())) {
+                return Err((StatusCode::NOT_FOUND, trf!("no existe el dispositivo {id} (mira GET /api/devices)", "no device {id} (see GET /api/devices)")));
+            }
+        }
+    }
+    sh.update(|s| s.set_priority(list, b.devices));
+    let l = sh.settings.read().priority(list);
+    Ok(Json(json!({ "devices": l })))
 }
 
 #[derive(Deserialize)]
@@ -423,4 +540,79 @@ pub(crate) async fn patch_stream_send(State(sh): State<AppState>, Path(ch): Path
         if let Some(v) = b.muted { send.muted = v }
     });
     Ok(Json(json!(sh.settings.read().streamer)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::palette::Theme;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn theme_route_changes_only_with_a_known_theme() {
+        let sh = Arc::new(Shared::new(Default::default()));
+        for (id, code, theme) in [("light", 204, Theme::Light), ("neon", 400, Theme::Light), ("dark", 204, Theme::Dark)] {
+            let req = axum::http::Request::put("/api/theme").header("content-type", "application/json");
+            let req = req.body(axum::body::Body::from(format!(r#"{{"theme":"{id}"}}"#))).unwrap();
+            assert_eq!(router(sh.clone()).oneshot(req).await.unwrap().status().as_u16(), code);
+            assert_eq!(sh.snapshot().theme, theme);
+        }
+    }
+
+    async fn send(sh: &AppState, method: &str, path: &str, body: &str) -> (u16, Value) {
+        let req = axum::http::Request::builder().method(method).uri(path).header("content-type", "application/json");
+        let resp = router(sh.clone()).oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap()).await.unwrap();
+        let code = resp.status().as_u16();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn priority_route_checks_what_it_is_given() {
+        use crate::config::PriorityList;
+        use crate::state::{DeviceInfo, Devices};
+        let dev = |id: &str| DeviceInfo { id: id.into(), name: format!("Nombre {id}") };
+        let mut s = crate::config::Settings { output_device: Some("viejo".into()), ..Default::default() };
+        s.channels[0].device = Some("juego".into());
+        let sh = Arc::new(Shared::new(s));
+        *sh.devices.write() = Devices { outputs: vec![dev("hs"), dev("spk"), dev("juego")], inputs: vec![dev("mic")] };
+        let put = async |list: &str, body: &str| send(&sh, "PUT", &format!("/api/priority/{list}"), body).await.0;
+
+        assert_eq!(put("output", r#"{"devices":["hs","viejo","spk"]}"#).await, 200, "uno desconectado que ya estaba vale");
+        assert_eq!(sh.snapshot().priority(PriorityList::Output).len(), 3);
+        for (list, body, code) in [
+            ("output", r#"{"devices":["juego"]}"#, 400),
+            ("output", r#"{"devices":["mic"]}"#, 404),
+            ("mic", r#"{"devices":["hs"]}"#, 404),
+            ("nada", r#"{"devices":[]}"#, 404),
+            ("output", r#"{"devices":"hs"}"#, 422),
+        ] {
+            assert_eq!(put(list, body).await, code, "{list} {body}");
+        }
+        let many = format!(r#"{{"devices":[{}]}}"#, vec!["null"; 17].join(","));
+        assert_eq!(put("output", &many).await, 400);
+        assert_eq!(sh.snapshot().priority(PriorityList::Output).len(), 3, "lo rechazado no cambia nada");
+
+        assert_eq!(put("media", r#"{"devices":["spk"]}"#).await, 200);
+        assert_eq!(put("mic", r#"{"devices":[null,"mic"]}"#).await, 200);
+        let (_, v) = send(&sh, "GET", "/api/priority", "").await;
+        assert_eq!(v["output"]["devices"][0]["connected"], true);
+        assert_eq!(v["output"]["devices"][1]["connected"], false);
+        assert_eq!(v["media"]["devices"][0]["name"], "Nombre spk");
+        assert_eq!(v["mic"]["devices"][0]["id"], Value::Null);
+        assert_eq!(put("media", r#"{"devices":[]}"#).await, 200);
+        assert!(sh.snapshot().priority(PriorityList::Channel(Channel::Media)).is_empty());
+        assert_eq!(put("output", r#"{"devices":[]}"#).await, 200);
+        assert_eq!(sh.snapshot().priority(PriorityList::Output), [None], "vacía = predeterminado de Windows");
+    }
+
+    #[tokio::test]
+    async fn mic_limiter_can_be_set_and_is_clamped() {
+        let sh = Arc::new(Shared::new(Default::default()));
+        for (body, db) in [(r#"{"limiter":true,"limiter_db":-12}"#, -12.0), (r#"{"limiter_db":-500}"#, -24.0), (r#"{"limiter_db":9}"#, 0.0)] {
+            assert_eq!(send(&sh, "PATCH", "/api/mic", body).await.0, 200);
+            assert_eq!(sh.snapshot().mic.limiter_db, db);
+            assert!(sh.snapshot().mic.limiter);
+        }
+    }
 }
