@@ -103,6 +103,12 @@ fn belongs_to_another_app(name: &str) -> bool {
     n.contains("steam streaming") || n.contains("nvidia broadcast")
 }
 
+/// ¿Es VB-CABLE, el cable del micro? Se mira el driver: el nombre puede ser uno nuestro («Rust Sonar - Juego»).
+fn is_vb_cable(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.starts_with("cable") || n.contains("(vb-audio virtual cable)")
+}
+
 /// ¿Es uno de los dispositivos virtuales de SteelSeries Sonar?
 pub fn is_steelseries(name: &str) -> bool {
     name.to_lowercase().contains("steelseries sonar")
@@ -143,6 +149,16 @@ pub fn assign_missing(outputs: &[DeviceInfo], current: &[(Role, Option<String>)]
     let mut result: Vec<(Role, Option<String>)> = current.to_vec();
     let mut used: Vec<String> = current.iter().filter_map(|(_, id)| id.clone()).collect();
 
+    // VB-CABLE como único cable: es quien solo quiere el micro («Solo micrófono» en el instalador).
+    // Los canales se quedan vacíos y la salida de Windows no se toca. Va antes de mirar los nombres:
+    // hasta la 0.5.1 ese cable se daba a Juego y se renombraba.
+    let mut own = cables.iter().filter(|d| !belongs_to_another_app(&d.name));
+    if let (Some(cable), None, true) = (own.next(), own.next(), used.is_empty()) {
+        if is_vb_cable(&cable.name) {
+            return result.into_iter().map(|(role, _)| (role, (role == Role::Mic).then(|| cable.id.clone()))).collect();
+        }
+    }
+
     for (role, slot) in result.iter_mut().filter(|(_, slot)| slot.is_none()) {
         let found = role.keywords().iter().find_map(|k| {
             cables.iter().find(|d| !used.contains(&d.id) && d.name.to_lowercase().contains(k))
@@ -176,14 +192,9 @@ pub fn assign_missing(outputs: &[DeviceInfo], current: &[(Role, Option<String>)]
     };
     let empty_channels = result.iter().filter(|(role, slot)| *role != Role::Mic && slot.is_none()).count();
     let enough_for_channels = free.len() > empty_channels || free.iter().any(|d| mic_rank(d).is_none());
-    // VB-CABLE como único cable: es quien solo quiere el micro («Solo micrófono» en el instalador).
-    // Los canales se quedan vacíos y la salida de Windows no se toca.
-    let mut own = free.iter().filter(|d| !belongs_to_another_app(&d.name));
-    let mic_only = matches!((own.next(), own.next()), (Some(d), None) if mic_rank(d) == Some(0))
-        && result.iter().all(|(_, slot)| slot.is_none());
     if let Some((_, slot)) = result.iter_mut().find(|(role, slot)| *role == Role::Mic && slot.is_none()) {
         // Con pocos cables y todos válidos para canal, los canales van antes que el micro.
-        if enough_for_channels || mic_only {
+        if enough_for_channels {
             let best = free.iter().enumerate().filter_map(|(i, d)| mic_rank(d).map(|r| (r, i))).min();
             if let Some((_, i)) = best {
                 *slot = Some(free.remove(i).id.clone());
@@ -311,6 +322,66 @@ pub fn auto_setup(
     }
     summary.push('.');
     Ok(summary)
+}
+
+/// «Configurar automáticamente» de principio a fin: reparte los dispositivos de ahora mismo y deja a
+/// la vista el micro virtual.
+pub fn run_auto_setup(shared: &crate::state::Shared) -> anyhow::Result<String> {
+    use crate::audio::wasapi;
+    use windows::Win32::Media::Audio::{eCapture, eConsole, eRender};
+    let outputs = wasapi::list_devices(eRender)?;
+    let inputs = wasapi::list_devices(eCapture)?;
+    let default_out = wasapi::default_device_id(eRender, eConsole);
+    let default_in = wasapi::default_device_id(eCapture, eConsole);
+    let summary = shared
+        .update(|s| auto_setup(s, &outputs, &inputs, default_out.as_deref(), default_in.as_deref()))
+        .map_err(anyhow::Error::msg)?;
+
+    let hidden = wasapi::list_disabled_devices(eCapture).unwrap_or_default();
+    let changes = reveal_mic_plan(&shared.snapshot(), &outputs, &inputs, &hidden);
+    if !changes.is_empty() {
+        crate::audio::routing::apply_device_changes(&changes)?;
+        shared.update(|s| note_changes(s, &changes, outputs.iter().chain(&inputs).chain(&hidden)));
+    }
+    Ok(summary)
+}
+
+/// Cambios en Windows para que el micro virtual se vea con su nombre, si su cable era antes de un
+/// canal: entonces se ocultó su lado de grabación (lo que eligen Discord y compañía) y el de
+/// reproducción se llama como el canal. Vacío si no hace falta (y así no se pide administrador).
+fn reveal_mic_plan(s: &Settings, outputs: &[DeviceInfo], inputs: &[DeviceInfo], hidden: &[DeviceInfo]) -> Vec<crate::audio::routing::DeviceChange> {
+    use crate::audio::routing::DeviceChange;
+    let Some(render) = s.mic.output_device.as_ref().and_then(|id| outputs.iter().find(|d| &d.id == id)) else { return Vec::new() };
+    let mut plan = Vec::new();
+    // Solo lo que ocultamos nosotros: lo que haya desactivado el usuario se respeta.
+    let ours: Vec<DeviceInfo> = hidden.iter().filter(|d| s.hidden_devices.contains(&d.id)).cloned().collect();
+    if paired_input(render, inputs).is_none() {
+        if let Some(input) = paired_input(render, &ours) {
+            plan.push(DeviceChange::Show(input.id.clone()));
+            plan.push(DeviceChange::Rename { id: input.id.clone(), name: mic_capture_name().into() });
+        }
+    }
+    let name = render.name.to_lowercase();
+    if name.starts_with("rust sonar - ") && !Role::Mic.keywords().iter().any(|k| name.contains(k)) {
+        plan.push(DeviceChange::Rename { id: render.id.clone(), name: Role::Mic.device_name() });
+    }
+    plan
+}
+
+/// Apunta en la configuración los cambios ya hechos en Windows (para poder deshacerlos).
+fn note_changes<'a>(s: &mut Settings, changes: &[crate::audio::routing::DeviceChange], devices: impl Iterator<Item = &'a DeviceInfo> + Clone) {
+    use crate::audio::routing::DeviceChange;
+    for change in changes {
+        match change {
+            DeviceChange::Show(id) => s.hidden_devices.retain(|h| h != id),
+            DeviceChange::Rename { id, .. } => {
+                if let Some(name) = devices.clone().find(|d| &d.id == id).and_then(|d| original_name(&d.name)) {
+                    s.renamed_devices.entry(id.clone()).or_insert(name);
+                }
+            }
+            DeviceChange::Hide(_) => {}
+        }
+    }
 }
 
 /// Lista de (id, nombre nuevo) para renombrar en Windows según la configuración actual.
@@ -804,6 +875,56 @@ mod tests {
         let plan = auto_assign(&outs);
         assert_eq!(plan[4].1.as_deref(), Some("cable"));
         assert!(plan[..4].iter().all(|(_, id)| id.is_none()), "{plan:?}");
+    }
+
+    /// La 0.5.1 le daba VB-CABLE a Juego y lo renombraba: al repetir la configuración, el nombre no manda.
+    #[test]
+    fn vb_cable_alone_goes_to_the_mic_even_if_named_after_a_channel() {
+        for name in ["Rust Sonar - Juego", "Rust Sonar - Game", "Rust Sonar - Envío micro"] {
+            let outs = vec![dev("hs", "Altavoces (USB)"), dev("cable", &format!("{name} (VB-Audio Virtual Cable)"))];
+            let plan = auto_assign(&outs);
+            assert_eq!(plan[4].1.as_deref(), Some("cable"), "{name}");
+            assert!(plan[..4].iter().all(|(_, id)| id.is_none()), "{name}: {plan:?}");
+        }
+        // Hi-Fi Cable con nombre de Juego sí es de Juego.
+        let plan = auto_assign(&[dev("hifi", "Rust Sonar - Juego (VB-Audio Hi-Fi Cable)")]);
+        assert_eq!(plan[0].1.as_deref(), Some("hifi"));
+        // Y lo que ya está asignado no se cambia solo al arrancar.
+        let outs = [dev("cable", "Rust Sonar - Juego (VB-Audio Virtual Cable)")];
+        let current = Role::ALL.map(|r| (r, (r == Role::Channel(Channel::Game)).then(|| "cable".to_string())));
+        assert_eq!(assign_missing(&outs, &current), current.to_vec());
+    }
+
+    /// Segunda parte del mismo caso: la 0.5.1 ocultó «CABLE Output», que es lo que elige Discord.
+    #[test]
+    fn auto_setup_reveals_the_mic_hidden_by_an_older_version() {
+        use crate::audio::routing::DeviceChange;
+        let outs = vec![dev("hs", "Altavoces (USB)"), dev("cable", "Rust Sonar - Juego (VB-Audio Virtual Cable)")];
+        let ins = vec![dev("mic", "Micrófono (USB)")];
+        let hidden = vec![dev("cable-out", "CABLE Output (VB-Audio Virtual Cable)")];
+        let mut s = Settings { hidden_devices: vec!["c16".into(), "cable-out".into()], ..Default::default() };
+        s.renamed_devices.insert("cable".into(), "CABLE Input".into());
+        auto_setup(&mut s, &outs, &ins, Some("hs"), Some("mic")).unwrap();
+        let plan = reveal_mic_plan(&s, &outs, &ins, &hidden);
+        assert_eq!(
+            plan,
+            [
+                DeviceChange::Show("cable-out".into()),
+                DeviceChange::Rename { id: "cable-out".into(), name: mic_capture_name().into() },
+                DeviceChange::Rename { id: "cable".into(), name: Role::Mic.device_name() },
+            ]
+        );
+        note_changes(&mut s, &plan, outs.iter().chain(&ins).chain(&hidden));
+        assert_eq!(s.hidden_devices, ["c16"]);
+        assert_eq!(s.renamed_devices["cable-out"], "CABLE Output");
+        assert_eq!(s.renamed_devices["cable"], "CABLE Input", "se conserva el nombre de fábrica");
+
+        // Lo que desactivó el usuario no se toca, y con todo en su sitio no hay nada que hacer.
+        s.hidden_devices.clear();
+        assert_eq!(reveal_mic_plan(&s, &outs, &ins, &hidden).len(), 1);
+        let outs = mic_only_outputs();
+        let ins = vec![dev("mic", "Micrófono (USB)"), dev("cable-out", "CABLE Output (VB-Audio Virtual Cable)")];
+        assert!(reveal_mic_plan(&s, &outs, &ins, &[]).is_empty());
     }
 
     #[test]
