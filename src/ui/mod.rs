@@ -65,6 +65,11 @@ impl Tab {
         Tab::Mic,
     ];
 
+    /// Pestañas a la vista: en «solo micrófono» las de los canales sobran.
+    fn shown(mic_only: bool) -> impl Iterator<Item = Tab> {
+        Self::ALL.into_iter().filter(move |t| !(mic_only && matches!(t, Tab::Channel(_))))
+    }
+
     fn label(self) -> &'static str {
         match self {
             Tab::Mix => tr!("Mezcla", "Mix"),
@@ -356,6 +361,11 @@ impl eframe::App for SonarApp {
             ui.reset_style();
         }
 
+        // La pestaña de un canal que se acaba de ocultar.
+        if s.mic_only() && matches!(self.tab, Tab::Channel(_)) {
+            self.tab = Tab::Mic;
+        }
+
         let tint = match (self.view, self.tab) {
             (View::Mixer, Tab::Mix) => glass::Tint::Channels,
             (View::Mixer, tab) => glass::Tint::One(tab_color(tab)),
@@ -569,6 +579,7 @@ impl SonarApp {
         }
         let rows = Channel::ALL
             .iter()
+            .filter(|_| !s.mic_only())
             .map(|&ch| (Tab::Channel(ch), channel_color(ch), s.channel(ch).volume, s.channel(ch).muted))
             .chain(std::iter::once((Tab::Mic, pal().mic, s.mic.volume, s.mic.muted || !s.mic.enabled)));
         for (tab, color, volume, muted) in rows {
@@ -612,8 +623,8 @@ impl SonarApp {
         drag_area(ui, rect, "topbar_drag");
 
         // Si las pestañas con nombre no caben junto a la salida, solo lo lleva la elegida.
-        let compact = ui.available_width() - tabs_width(ui, None) - WINDOW_BUTTONS_W < 200.0;
-        let left_w = if self.view == View::Mixer { tabs_width(ui, compact.then_some(self.tab)) } else { 400.0 };
+        let compact = ui.available_width() - tabs_width(ui, None, s.mic_only()) - WINDOW_BUTTONS_W < 200.0;
+        let left_w = if self.view == View::Mixer { tabs_width(ui, compact.then_some(self.tab), s.mic_only()) } else { 400.0 };
         let free = ui.available_width() - left_w - WINDOW_BUTTONS_W;
         let combo_w = if free >= 470.0 { 230.0 } else { (free - 30.0).clamp(150.0, 230.0) };
         let show_master = free >= combo_w + 330.0;
@@ -623,7 +634,7 @@ impl SonarApp {
             match self.view {
                 View::Mixer => {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for tab in Tab::ALL {
+                    for tab in Tab::shown(s.mic_only()) {
                         if tab_button(ui, tab, self.tab == tab, compact).clicked() {
                             self.tab = tab;
                         }
@@ -797,8 +808,8 @@ fn tab_size(ui: &Ui, tab: Tab) -> egui::Vec2 {
 }
 
 /// Ancho de todas las pestañas; con `only`, solo esa lleva nombre.
-fn tabs_width(ui: &Ui, only: Option<Tab>) -> f32 {
-    Tab::ALL.iter().map(|t| if only.is_none_or(|o| o == *t) { tab_size(ui, *t).x + 2.0 } else { TAB_ICON_W + 2.0 }).sum::<f32>() + 20.0
+fn tabs_width(ui: &Ui, only: Option<Tab>, mic_only: bool) -> f32 {
+    Tab::shown(mic_only).map(|t| if only.is_none_or(|o| o == t) { tab_size(ui, t).x + 2.0 } else { TAB_ICON_W + 2.0 }).sum::<f32>() + 20.0
 }
 
 /// Pestaña de la barra de arriba: ocupa todo el alto; la elegida lleva debajo una línea del color

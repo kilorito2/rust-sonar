@@ -91,6 +91,23 @@ fn every_view_draws_at_every_size_and_mode() {
     }
 }
 
+/// Issue #11: con solo el cable del micro no se ven los canales, y se pueden recuperar.
+#[test]
+fn mic_only_hides_the_channels_until_asked() {
+    let game = Channel::Game.label();
+    let shows = |texts: &[(String, Pos2)]| texts.iter().any(|(t, _)| t == game);
+    for size in SIZES {
+        let mut h = Harness::new(size, |s| s.mic.output_device = Some("cable".into()));
+        for tab in [Tab::Mix, Tab::Mic, Tab::Channel(Channel::Game)] {
+            (h.app.view, h.app.tab) = (View::Mixer, tab);
+            assert!(!shows(&h.settle()), "{size:?} {}", tab.label());
+        }
+        assert!(h.app.tab == Tab::Mic, "la pestaña oculta lleva a la del micro");
+        h.app.shared.update(|s| s.show_unused_channels = true);
+        assert!(shows(&h.settle()), "{size:?}");
+    }
+}
+
 #[test]
 fn hovering_everything_is_safe() {
     let size = vec2(1180.0, 690.0);

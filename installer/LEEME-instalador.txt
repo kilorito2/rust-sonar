@@ -9,6 +9,9 @@ Se descargan de vb-audio.com durante la instalación (hace falta Internet):
   - Hi-Fi Cable ......... salida del canal Juego
   - Voicemeeter ......... salidas de los canales Chat, Media y Aux
 
+Puedes elegir cuáles instalar. Si solo quieres mejorar el micrófono, pulsa
+"Solo micrófono": instala VB-CABLE y nada más.
+
 Qué tienes que hacer:
 
   1. Si Windows pregunta si quieres instalar el software de dispositivo

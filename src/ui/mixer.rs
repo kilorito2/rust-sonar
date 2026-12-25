@@ -52,6 +52,7 @@ impl SonarApp {
         let peaks = [meters.game, meters.chat, meters.media, meters.aux];
         let keys = ["game", "chat", "media", "aux"];
         let stream_keys = ["stream_game", "stream_chat", "stream_media", "stream_aux"];
+        let mic_only = s.mic_only();
         let streamer = s.streamer.enabled;
         let inputs = self.shared.devices.read().inputs.clone();
         let stream_status = self.shared.status.read().stream.clone();
@@ -83,7 +84,7 @@ impl SonarApp {
                     master_strip(ui, strip_w, fader_h, level, s);
                 }
 
-                for ch in Channel::ALL {
+                for ch in Channel::ALL.into_iter().filter(|_| !mic_only) {
                     let level = self.meter_level(keys[ch.index()], peaks[ch.index()]);
                     let stream_level = self.meter_level(stream_keys[ch.index()], meters.stream_channels[ch.index()]);
                     let mine: Vec<&AppInfo> = apps.iter().filter(|a| a.channel == ch).collect();
@@ -114,8 +115,10 @@ impl SonarApp {
         if let Some(tab) = open {
             self.tab = tab;
         }
-        ui.add_space(GAP);
-        chatmix_card(ui, s);
+        if !mic_only {
+            ui.add_space(GAP);
+            chatmix_card(ui, s);
+        }
     }
 
     fn channel_tab(&mut self, ui: &mut Ui, s: &mut Settings, ch: Channel) {

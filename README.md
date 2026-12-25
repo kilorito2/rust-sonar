@@ -215,7 +215,7 @@ flowchart TB
 
 ### Quick install
 
-Download **`RustSonar-Instalador-<version>.exe`** from the [latest release](https://github.com/kilorito2/rust-sonar/releases/latest) and run it. It installs Rust Sonar and the VB-Audio virtual cables you're missing (downloaded from vb-audio.com during setup), then asks you to restart. The steps below are for building it yourself.
+Download **`RustSonar-Instalador-<version>.exe`** from the [latest release](https://github.com/kilorito2/rust-sonar/releases/latest) and run it. It installs Rust Sonar and the VB-Audio virtual cables you pick (downloaded from vb-audio.com during setup), then asks you to restart. Only want it for your microphone? Choose **Mic only**: it installs just VB-CABLE, hides the channels and leaves your apps' audio alone. The steps below are for building it yourself.
 
 ### 1. Virtual devices
 
@@ -228,6 +228,7 @@ Rust Sonar uses free, signed virtual cables from **[VB-Audio](https://vb-audio.c
 | [Voicemeeter Potato](https://vb-audio.com/Voicemeeter/potato.htm) | Additional channel outputs (VAIO / AUX / VAIO3) |
 
 > With fewer cables, it still works: channels without a device fall back to per-app capture.
+> With VB-CABLE alone, it goes to the mic and the channels are hidden (**Settings → Show the audio channels** brings them back).
 > With none at all, you can pick a **silent output** (for example an unused motherboard jack): apps play there inaudibly and Rust Sonar mixes them into your headphones.
 
 ### 2. Build and run

@@ -265,23 +265,29 @@ struct Driver {
     setup: &'static str,
     /// Paquete que se descarga de vb-audio.com (también aparece en el registro de Inno).
     download: &'static str,
+    /// Su casilla en el instalador de Inno ([Tasks]).
+    task: &'static str,
     installed: bool,
+    /// Elegido para instalar (solo cuenta si falta).
+    wanted: bool,
 }
 
 fn detect_drivers() -> Vec<Driver> {
     [
-        ("VB-CABLE", tr!("Micrófono virtual (lo que oye Discord)", "Virtual microphone (what Discord hears)"), "VBAudioVACMME", "vbmmecable64", "VBCABLE_Setup_x64.exe", "VBCABLE_Driver_Pack46.zip"),
-        ("Hi-Fi Cable", tr!("Salida del canal Juego", "Game channel output"), "VBAudioHFVAIOMME", "vbhfvaio64", "HiFiCableAsioBridgeSetup.exe", "HiFiCableAsioBridgeSetup_v1007.zip"),
-        ("Voicemeeter", tr!("Salidas de Chat, Media y Aux", "Chat, Media and Aux outputs"), "VBVoicemeeterVAIOMME", "vbvoicemeetervaio64", "Voicemeeter8Setup.exe", "Voicemeeter8Setup_v3130.zip"),
+        ("VB-CABLE", tr!("Micrófono virtual (lo que oye Discord)", "Virtual microphone (what Discord hears)"), "VBAudioVACMME", "vbmmecable64", "VBCABLE_Setup_x64.exe", "VBCABLE_Driver_Pack46.zip", "cable"),
+        ("Hi-Fi Cable", tr!("Salida del canal Juego", "Game channel output"), "VBAudioHFVAIOMME", "vbhfvaio64", "HiFiCableAsioBridgeSetup.exe", "HiFiCableAsioBridgeSetup_v1007.zip", "hifi"),
+        ("Voicemeeter", tr!("Salidas de Chat, Media y Aux", "Chat, Media and Aux outputs"), "VBVoicemeeterVAIOMME", "vbvoicemeetervaio64", "Voicemeeter8Setup.exe", "Voicemeeter8Setup_v3130.zip", "voicemeeter"),
     ]
     .into_iter()
-    .map(|(name, purpose, service, package, setup, download)| Driver {
+    .map(|(name, purpose, service, package, setup, download, task)| Driver {
         name,
         purpose,
         service,
         setup,
         download,
+        task,
         installed: driver_installed(service, package),
+        wanted: true,
     })
     .collect()
 }
@@ -812,7 +818,6 @@ struct Setup {
     drivers: Vec<Driver>,
     /// Tema elegido para la app (el instalador también se pinta con él).
     theme: Theme,
-    install_drivers: bool,
     autostart: bool,
     desktop: bool,
     dir: String,
@@ -842,7 +847,6 @@ impl Setup {
             page_since: Instant::now(),
             drivers: detect_drivers(),
             theme,
-            install_drivers: true,
             autostart: true,
             desktop: false,
             dir,
@@ -852,6 +856,10 @@ impl Setup {
             fx: Fx::default(),
             nav_dir: 1.0,
         };
+        // Al actualizar, lo que falta es lo que no se quiso instalar: no se añade sin pedirlo.
+        if upgrade && setup.drivers.iter().any(|d| d.installed) {
+            setup.drivers.iter_mut().for_each(|d| d.wanted = false);
+        }
         setup.demo();
         // Prueba de extremo a extremo sin pulsar nada (instala de verdad con las opciones por defecto).
         if std::env::var("RUST_SONAR_SETUP_AUTO").as_deref() == Ok("1") {
@@ -861,18 +869,19 @@ impl Setup {
     }
 
     /// Solo para revisar el diseño sin instalar nada:
-    /// `RUST_SONAR_SETUP_DEMO=bienvenida|aspecto|opciones|instalando|listo|reinicio|error`.
+    /// `RUST_SONAR_SETUP_DEMO=bienvenida|aspecto|opciones|solo-micro|instalando|listo|reinicio|error`.
     fn demo(&mut self) {
         let Ok(page) = std::env::var("RUST_SONAR_SETUP_DEMO") else { return };
         // Simula un PC sin drivers para ver todos los estados.
         for d in &mut self.drivers {
-            d.installed = d.name == "VB-CABLE";
+            d.installed = d.name == "VB-CABLE" && page != "solo-micro";
+            d.wanted = page != "solo-micro" || d.task == "cable";
         }
         let drivers: Vec<&Driver> = self.drivers.iter().filter(|d| !d.installed).collect();
         let mut p = Progress::new(&drivers);
         match page.as_str() {
             "aspecto" => self.page = Page::Look,
-            "opciones" => self.page = Page::Options,
+            "opciones" | "solo-micro" => self.page = Page::Options,
             "instalando" => {
                 p.files = 40;
                 p.start(4);
@@ -905,11 +914,8 @@ impl Setup {
     }
 
     fn start_install(&mut self) {
-        let drivers: Vec<&Driver> = if self.install_drivers { self.missing_drivers() } else { Vec::new() };
-        let mut tasks = Vec::new();
-        if !drivers.is_empty() {
-            tasks.push("drivers");
-        }
+        let drivers: Vec<&Driver> = self.missing_drivers().into_iter().filter(|d| d.wanted).collect();
+        let mut tasks: Vec<&str> = drivers.iter().map(|d| d.task).collect();
         if self.autostart {
             tasks.push("autostart");
         }
@@ -1189,34 +1195,40 @@ impl Setup {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(RichText::new(tr!("Cables virtuales", "Virtual cables")).font(semibold(15.0)).color(pal().text));
-                    let sub = if missing == 0 { tr!("Ya tienes todos los que hacen falta", "You already have everything you need") } else { tr!("Una salida por canal y el micrófono virtual", "One output per channel plus the virtual microphone") };
+                    let sub = if missing == 0 { tr!("Ya tienes todos los que hacen falta", "You already have everything you need") } else { tr!("Elige los que vas a usar", "Pick the ones you'll use") };
                     ui.label(RichText::new(sub).font(regular(12.5)).color(pal().text_3));
                 });
                 if missing > 0 {
+                    // Atajos: todo o solo el micro. Para elegir cable a cable, los de cada fila.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        toggle(ui, &mut self.install_drivers);
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let mic_only = self.drivers.iter().all(|d| d.installed || d.wanted == (d.task == "cable"));
+                        let all = self.drivers.iter().all(|d| d.installed || d.wanted);
+                        if choice(ui, tr!("Solo micrófono", "Mic only"), mic_only && !all).clicked() {
+                            self.drivers.iter_mut().for_each(|d| d.wanted = d.task == "cable");
+                        }
+                        if choice(ui, tr!("Completo", "Full"), all).clicked() {
+                            self.drivers.iter_mut().for_each(|d| d.wanted = true);
+                        }
                     });
                 }
             });
             ui.spacing_mut().item_spacing.y = 6.0;
-            for d in &self.drivers {
+            for d in &mut self.drivers {
                 ui.horizontal(|ui| {
                     ui.add_space(46.0);
                     ui.label(RichText::new(d.name).font(medium(13.5)).color(pal().text));
                     ui.label(RichText::new(d.purpose).font(regular(12.5)).color(pal().text_3));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (text, color) = if d.installed {
-                            (tr!("Instalado", "Installed"), pal().ok)
-                        } else if self.install_drivers {
-                            (tr!("Se instalará", "Will be installed"), pal().accent)
+                        if d.installed {
+                            pill(ui, tr!("Instalado", "Installed"), pal().ok);
                         } else {
-                            (tr!("No se instalará", "Won't be installed"), pal().text_3)
-                        };
-                        pill(ui, text, color);
+                            toggle(ui, &mut d.wanted);
+                        }
                     });
                 });
             }
-            if self.install_drivers && self.drivers.iter().any(|d| !d.installed && d.service == "VBVoicemeeterVAIOMME") {
+            if self.drivers.iter().any(|d| !d.installed && d.wanted && d.service == "VBVoicemeeterVAIOMME") {
                 ui.horizontal(|ui| {
                     ui.add_space(46.0);
                     ui.label(RichText::new(tr!("Voicemeeter abrirá su propia ventana: pulsa «Install».", "Voicemeeter opens its own window: press “Install”.")).font(regular(12.0)).color(pal().text_2));
@@ -1534,6 +1546,20 @@ fn window_button(ui: &mut Ui, rect: Rect, ic: &str, close: bool, enabled: bool) 
     }
     let color = if !enabled { pal().border_strong } else if hovered && close { Color32::WHITE } else if hovered { pal().text } else { pal().text_2 };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic, icon(14.0), color);
+    resp
+}
+
+/// Opción pequeña de un grupo: la elegida va con el color de acento.
+fn choice(ui: &mut Ui, text: &str, on: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), medium(12.5), if on { pal().accent } else { pal().text_2 });
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 28.0), Sense::click());
+    let fill = if on { pal().accent.gamma_multiply(0.14) } else if resp.hovered() { pal().surface_3 } else { Color32::TRANSPARENT };
+    let border = if on { pal().accent.gamma_multiply(0.6) } else { pal().border_strong };
+    ui.painter().rect(rect, CornerRadius::same(14), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     resp
 }
 

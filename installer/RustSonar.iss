@@ -11,7 +11,7 @@
 ; tal cual) y se comprueba su SHA-256. Así el instalador se puede distribuir.
 
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.5.2"
 #endif
 #define AppName "Rust Sonar"
 #define AppExe "rust_sonar.exe"
@@ -72,8 +72,12 @@ en.GroupDevices=Virtual devices:
 es.GroupDevices=Dispositivos virtuales:
 en.GroupOptions=Options:
 es.GroupOptions=Opciones:
-en.TaskDrivers=Install the missing VB-Audio virtual cables (VB-CABLE, Hi-Fi Cable and Voicemeeter)
-es.TaskDrivers=Instalar los cables virtuales de VB-Audio que falten (VB-CABLE, Hi-Fi Cable y Voicemeeter)
+en.TaskCable=Microphone (VB-CABLE)
+en.TaskHifi=Game channel (Hi-Fi Cable)
+en.TaskVm=Chat, Media and Aux channels (Voicemeeter)
+es.TaskCable=Micrófono (VB-CABLE)
+es.TaskHifi=Canal Juego (Hi-Fi Cable)
+es.TaskVm=Canales Chat, Media y Aux (Voicemeeter)
 en.TaskAutostart=Open Rust Sonar when Windows starts (in the tray)
 es.TaskAutostart=Abrir Rust Sonar al iniciar Windows (en la bandeja)
 en.StatusCable=Installing VB-CABLE (virtual microphone)... If Windows asks about the driver, press Install.
@@ -88,7 +92,10 @@ en.StatusFirewall=Allowing the phone remote on private networks (Windows Firewal
 es.StatusFirewall=Permitiendo el control desde el celular en redes privadas (Firewall de Windows)...
 
 [Tasks]
-Name: "drivers"; Description: "{cm:TaskDrivers}"; GroupDescription: "{cm:GroupDevices}"
+; Un cable por casilla: quien solo quiere el micro no necesita los de los canales.
+Name: "cable"; Description: "{cm:TaskCable}"; GroupDescription: "{cm:GroupDevices}"
+Name: "hifi"; Description: "{cm:TaskHifi}"; GroupDescription: "{cm:GroupDevices}"
+Name: "voicemeeter"; Description: "{cm:TaskVm}"; GroupDescription: "{cm:GroupDevices}"
 Name: "autostart"; Description: "{cm:TaskAutostart}"; GroupDescription: "{cm:GroupOptions}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:GroupOptions}"; Flags: unchecked
 
@@ -97,9 +104,9 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; Paquetes oficiales de VB-Audio: se descargan (solo los que falten), se comprueba su SHA-256, se
 ; descomprimen en la carpeta temporal y se borran al terminar.
-Source: "{#VbAudio}VBCABLE_Driver_Pack46.zip"; DestName: "VBCABLE_Driver_Pack46.zip"; DestDir: "{tmp}\drivers\vbcable"; ExternalSize: 1324680; Hash: "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: drivers; Check: DriverMissing('VBAudioVACMME', 'vbmmecable64')
-Source: "{#VbAudio}HiFiCableAsioBridgeSetup_v1007.zip"; DestName: "HiFiCableAsioBridgeSetup_v1007.zip"; DestDir: "{tmp}\drivers\hificable"; ExternalSize: 4006986; Hash: "3ecf204bfd8579d36bb918f9856eb1eaddd49c75146f5e8a8f59dcb8375ae89a"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: drivers; Check: DriverMissing('VBAudioHFVAIOMME', 'vbhfvaio64')
-Source: "{#VbAudio}Voicemeeter8Setup_v3130.zip"; DestName: "Voicemeeter8Setup_v3130.zip"; DestDir: "{tmp}\drivers\voicemeeter"; ExternalSize: 73948387; Hash: "f0772b275bb6fe0d4b2a5a2fa4d25d1b5a6ee0a8ee02ba79574c9cdd85fb6fa3"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: drivers; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64')
+Source: "{#VbAudio}VBCABLE_Driver_Pack46.zip"; DestName: "VBCABLE_Driver_Pack46.zip"; DestDir: "{tmp}\drivers\vbcable"; ExternalSize: 1324680; Hash: "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: cable; Check: DriverMissing('VBAudioVACMME', 'vbmmecable64')
+Source: "{#VbAudio}HiFiCableAsioBridgeSetup_v1007.zip"; DestName: "HiFiCableAsioBridgeSetup_v1007.zip"; DestDir: "{tmp}\drivers\hificable"; ExternalSize: 4006986; Hash: "3ecf204bfd8579d36bb918f9856eb1eaddd49c75146f5e8a8f59dcb8375ae89a"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: hifi; Check: DriverMissing('VBAudioHFVAIOMME', 'vbhfvaio64')
+Source: "{#VbAudio}Voicemeeter8Setup_v3130.zip"; DestName: "Voicemeeter8Setup_v3130.zip"; DestDir: "{tmp}\drivers\voicemeeter"; ExternalSize: 73948387; Hash: "f0772b275bb6fe0d4b2a5a2fa4d25d1b5a6ee0a8ee02ba79574c9cdd85fb6fa3"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: voicemeeter; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64')
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -113,9 +120,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 ; -i -h = instalación silenciosa de los instaladores de VB-Audio. Windows puede preguntar igualmente
 ; si confías en el driver: hay que aceptar. Voicemeeter no tiene modo silencioso: se abre su ventana.
-Filename: "{tmp}\drivers\vbcable\VBCABLE_Setup_x64.exe"; Parameters: "-i -h"; WorkingDir: "{tmp}\drivers\vbcable"; StatusMsg: "{cm:StatusCable}"; Flags: waituntilterminated; Tasks: drivers; Check: DriverMissing('VBAudioVACMME', 'vbmmecable64'); AfterInstall: DriverInstalled
-Filename: "{tmp}\drivers\hificable\HiFiCableAsioBridgeSetup.exe"; Parameters: "-i -h"; WorkingDir: "{tmp}\drivers\hificable"; StatusMsg: "{cm:StatusHifi}"; Flags: waituntilterminated; Tasks: drivers; Check: DriverMissing('VBAudioHFVAIOMME', 'vbhfvaio64'); AfterInstall: DriverInstalled
-Filename: "{tmp}\drivers\voicemeeter\Voicemeeter8Setup.exe"; WorkingDir: "{tmp}\drivers\voicemeeter"; StatusMsg: "{cm:StatusVm}"; Flags: waituntilterminated; Tasks: drivers; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64'); AfterInstall: DriverInstalled
+Filename: "{tmp}\drivers\vbcable\VBCABLE_Setup_x64.exe"; Parameters: "-i -h"; WorkingDir: "{tmp}\drivers\vbcable"; StatusMsg: "{cm:StatusCable}"; Flags: waituntilterminated; Tasks: cable; Check: DriverMissing('VBAudioVACMME', 'vbmmecable64'); AfterInstall: DriverInstalled
+Filename: "{tmp}\drivers\hificable\HiFiCableAsioBridgeSetup.exe"; Parameters: "-i -h"; WorkingDir: "{tmp}\drivers\hificable"; StatusMsg: "{cm:StatusHifi}"; Flags: waituntilterminated; Tasks: hifi; Check: DriverMissing('VBAudioHFVAIOMME', 'vbhfvaio64'); AfterInstall: DriverInstalled
+Filename: "{tmp}\drivers\voicemeeter\Voicemeeter8Setup.exe"; WorkingDir: "{tmp}\drivers\voicemeeter"; StatusMsg: "{cm:StatusVm}"; Flags: waituntilterminated; Tasks: voicemeeter; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64'); AfterInstall: DriverInstalled
 ; Modo remoto (control desde el celular): reglas de entrada SOLO para redes privadas, para que Windows
 ; no pregunte al prenderlo. La app no abre ningún puerto hasta que se activa en Ajustes. Primero se
 ; borran por si es una reinstalación (si no, quedarían duplicadas).
