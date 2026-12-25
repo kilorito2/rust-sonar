@@ -491,6 +491,15 @@ impl SonarApp {
             tr!("Gestionar los predeterminados de Windows", "Manage Windows defaults"),
             tr!("Al abrir: Juego como salida y el micro virtual como micrófono. Al salir: vuelven tus auriculares y tu micro", "On start: Game as output and the virtual mic as microphone. On quit: your headphones and mic come back"),
         );
+        if s.only_mic_assigned() {
+            ui.add_space(6.0);
+            widgets::toggle_row(
+                ui,
+                &mut s.show_unused_channels,
+                tr!("Mostrar los canales de audio", "Show the audio channels"),
+                tr!("Solo tienes el cable del micrófono: Rust Sonar no toca el sonido de tus apps. Al activarlo captura cada app por separado", "You only have the microphone cable: Rust Sonar leaves your apps' audio alone. Turn this on to capture each app separately"),
+            );
+        }
         ui.add_space(6.0);
         widgets::toggle_row(
             ui,

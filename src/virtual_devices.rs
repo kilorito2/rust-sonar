@@ -97,6 +97,12 @@ pub fn is_virtual_cable(name: &str) -> bool {
     n.starts_with("cable") || MARKS.iter().any(|m| n.contains(m))
 }
 
+/// Virtuales que ponen otros programas para lo suyo (Steam Remote Play, NVIDIA Broadcast).
+fn belongs_to_another_app(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("steam streaming") || n.contains("nvidia broadcast")
+}
+
 /// ¿Es uno de los dispositivos virtuales de SteelSeries Sonar?
 pub fn is_steelseries(name: &str) -> bool {
     name.to_lowercase().contains("steelseries sonar")
@@ -170,14 +176,25 @@ pub fn assign_missing(outputs: &[DeviceInfo], current: &[(Role, Option<String>)]
     };
     let empty_channels = result.iter().filter(|(role, slot)| *role != Role::Mic && slot.is_none()).count();
     let enough_for_channels = free.len() > empty_channels || free.iter().any(|d| mic_rank(d).is_none());
+    // VB-CABLE como único cable: es quien solo quiere el micro («Solo micrófono» en el instalador).
+    // Los canales se quedan vacíos y la salida de Windows no se toca.
+    let mut own = free.iter().filter(|d| !belongs_to_another_app(&d.name));
+    let mic_only = matches!((own.next(), own.next()), (Some(d), None) if mic_rank(d) == Some(0))
+        && result.iter().all(|(_, slot)| slot.is_none());
     if let Some((_, slot)) = result.iter_mut().find(|(role, slot)| *role == Role::Mic && slot.is_none()) {
         // Con pocos cables y todos válidos para canal, los canales van antes que el micro.
-        if enough_for_channels {
+        if enough_for_channels || mic_only {
             let best = free.iter().enumerate().filter_map(|(i, d)| mic_rank(d).map(|r| (r, i))).min();
             if let Some((_, i)) = best {
                 *slot = Some(free.remove(i).id.clone());
             }
         }
+    }
+    // Los de otros programas no hacen de canal si lo único propio es el cable del micro: mandarían
+    // allí el sonido de Windows sin que nadie lo haya pedido.
+    let mic_has_only_cable = result.iter().all(|(role, slot)| (*role == Role::Mic) == slot.is_some());
+    if mic_has_only_cable {
+        free.retain(|d| !belongs_to_another_app(&d.name));
     }
     let mut free = free.into_iter();
     for (role, slot) in result.iter_mut() {
@@ -754,9 +771,59 @@ mod tests {
 
     #[test]
     fn missing_cables_leave_roles_empty() {
-        let plan = auto_assign(&vb_outputs()[..2]);
+        // Dos cables: Juego y Chat; el resto (y el micro) sin asignar.
+        let plan = auto_assign(&vb_outputs()[..3]);
         assert_eq!(plan[0].1.as_deref(), Some("c0"));
-        assert!(plan[1..].iter().all(|(_, id)| id.is_none()));
+        assert_eq!(plan[1].1.as_deref(), Some("ca"));
+        assert!(plan[2..].iter().all(|(_, id)| id.is_none()));
+    }
+
+    /// Lo que deja VB-CABLE instalado solo (issue #11: quien solo quiere el micro para Discord).
+    fn mic_only_outputs() -> Vec<DeviceInfo> {
+        vec![
+            dev("hs", "Altavoces (VSG Singularity Gaming Headset)"),
+            dev("c16", "CABLE In 16ch (VB-Audio Virtual Cable)"),
+            dev("cable", "CABLE Input (VB-Audio Virtual Cable)"),
+        ]
+    }
+
+    #[test]
+    fn vb_cable_alone_goes_to_the_mic() {
+        let plan = auto_assign(&mic_only_outputs());
+        assert_eq!(plan[4], (Role::Mic, Some("cable".into())));
+        assert!(plan[..4].iter().all(|(_, id)| id.is_none()), "{plan:?}");
+        // Al volver a arrancar no se reparte el gemelo de 16 canales.
+        assert_eq!(assign_missing(&mic_only_outputs(), &plan), plan);
+    }
+
+    #[test]
+    fn mic_only_ignores_steam_and_nvidia_devices() {
+        let mut outs = mic_only_outputs();
+        outs.push(dev("steam", "Speakers (Steam Streaming Speakers)"));
+        outs.push(dev("nv", "Speakers (NVIDIA Broadcast)"));
+        let plan = auto_assign(&outs);
+        assert_eq!(plan[4].1.as_deref(), Some("cable"));
+        assert!(plan[..4].iter().all(|(_, id)| id.is_none()), "{plan:?}");
+    }
+
+    #[test]
+    fn hifi_cable_alone_goes_to_game() {
+        let outs = vec![dev("hs", "Altavoces (USB)"), dev("hifi", "Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)")];
+        let plan = auto_assign(&outs);
+        assert_eq!(plan[0].1.as_deref(), Some("hifi"));
+        assert_eq!(plan[4].1, None);
+    }
+
+    #[test]
+    fn auto_setup_mic_only_enables_the_mic() {
+        let ins = vec![dev("mic-hs", "Micrófono (USB Headset)"), dev("cable-out", "CABLE Output (VB-Audio Virtual Cable)")];
+        let mut s = Settings::default();
+        auto_setup(&mut s, &mic_only_outputs(), &ins, Some("hs"), Some("mic-hs")).unwrap();
+        assert!(s.mic.enabled);
+        assert_eq!(s.mic.input_device.as_deref(), Some("mic-hs"));
+        assert_eq!(virtual_mic_input(&s, &mic_only_outputs(), &ins).as_deref(), Some("cable-out"));
+        assert!(s.channels.iter().all(|c| c.device.is_none()));
+        assert_eq!(s.sink_device, None);
     }
 
     #[test]

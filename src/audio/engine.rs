@@ -482,8 +482,10 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
             // audio ya llega por la captura del dispositivo) y la app no suena ya directamente en
             // nuestra salida (capturarla la haría sonar dos veces).
             // Un proceso anidado ya entra en la captura de su antepasado.
+            // En «solo micrófono» no se captura nada: lo que suene por otra salida (unos altavoces) se
+            // oiría además en los auriculares.
             let direct = target.is_none() && active_output.iter().chain(&own_output[ch.index()]).any(|out| p.devices.contains(out));
-            if target.is_none() && !direct && !p.nested {
+            if target.is_none() && !direct && !p.nested && !settings.mic_only() {
                 let src = procs_active.entry(p.pid).or_insert_with(|| {
                     let src = Source::new(p.pid, None, p.name.clone(), ch);
                     let s2 = src.clone();

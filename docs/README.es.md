@@ -65,6 +65,8 @@ ya firmados y gratuitos de [vb-audio.com](https://vb-audio.com/Cable/):
   Se instalan como administrador y hay que reiniciar. Después, «Configurar automáticamente» y,
   si quieres, «Ordenar dispositivos de Windows», que los renombra («Rust Sonar - Juego»,
   «- Chat»…) y oculta los sobrantes. «Mostrar los ocultos» lo deshace.
+- **Solo micrófono**: con VB-CABLE nada más, el cable va al micro, los canales se ocultan y no se
+  toca el sonido de las apps. *Ajustes → Mostrar los canales de audio* los recupera.
 - Los dispositivos de **SteelSeries GG** solo existen con GG abierto, y entonces Rust Sonar se
   pone en pausa para no duplicar el audio.
 - **Sin ningún dispositivo virtual**: elige una «salida silenciosa» (una salida real que no
@@ -89,8 +91,8 @@ egui por fuera, Inno Setup por dentro) que puede instalar también los drivers d
 
 > **Solo para uso personal.** La licencia de VB-Audio no permite integrar sus paquetes en el
 > instalador de otro programa sin permiso del autor. Los drivers no están en el repositorio
-> (`instaladores/` está en `.gitignore`). Para distribuir Rust Sonar hay que quitar la tarea
-> `drivers` de `installer/RustSonar.iss` o pedir permiso a VB-Audio.
+> (`instaladores/` está en `.gitignore`). Para distribuir Rust Sonar hay que quitar las tareas
+> `cable`, `hifi` y `voicemeeter` de `installer/RustSonar.iss` o pedir permiso a VB-Audio.
 
 ## <a id="control-remoto" href="#control-remoto"><img src="../assets/readme/icons/plugs.svg" width="26" height="26" align="top" alt=""></a> Control desde el celular
 

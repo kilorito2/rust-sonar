@@ -895,6 +895,8 @@ pub struct Settings {
     /// Alguna vez estuvieron asignadas las cinco funciones (4 canales y micro). Hasta entonces, la
     /// configuración se va completando sola con los cables que aparezcan.
     pub setup_complete: bool,
+    /// Con solo el cable del micro, enseñar (y usar) igualmente los canales de audio.
+    pub show_unused_channels: bool,
     /// Modo remoto: control desde el celular por la red local (apagado por defecto). Con él apagado
     /// no hay ni socket ni anuncio mDNS.
     pub remote_enabled: bool,
@@ -994,6 +996,7 @@ impl Default for Settings {
             streamer: StreamerSettings::default(),
             devices_tidied: false,
             setup_complete: false,
+            show_unused_channels: false,
             remote_enabled: false,
             remote_port: 7879,
             remote_token: None,
@@ -1103,6 +1106,17 @@ impl Settings {
             ids.extend(self.streamer.device.clone());
         }
         ids
+    }
+
+    /// Solo está asignado el cable del micro: ni canales, ni salida silenciosa, ni retransmisión.
+    pub fn only_mic_assigned(&self) -> bool {
+        self.mic.output_device.is_some() && self.sink_device.is_none() && !self.streamer.enabled && self.channels.iter().all(|c| c.device.is_none())
+    }
+
+    /// Modo «solo micrófono»: Rust Sonar procesa el micro y no toca el sonido de las apps. Los
+    /// canales se ocultan, salvo que se pida lo contrario en Ajustes.
+    pub fn mic_only(&self) -> bool {
+        self.only_mic_assigned() && !self.show_unused_channels
     }
 
     /// La lista en orden. `None` (solo en cabeza) es «Predeterminado de Windows»; la de un canal sin
@@ -1437,6 +1451,25 @@ mod tests {
         s.output_device = Some("B".into());
         assert_eq!(s.virtual_device_problems().len(), 1);
         assert_eq!(s.virtual_device_ids(), vec!["A".to_string(), "B".to_string()]);
+    }
+
+    #[test]
+    fn mic_only_needs_the_mic_cable_and_nothing_else() {
+        let mut s = Settings::default();
+        assert!(!s.mic_only(), "sin nada asignado se capturan las apps, como siempre");
+        s.mic.output_device = Some("cable".into());
+        assert!(s.mic_only());
+        s.show_unused_channels = true;
+        assert!(!s.mic_only());
+        s.show_unused_channels = false;
+        s.streamer.enabled = true;
+        assert!(!s.mic_only(), "la retransmisión necesita los canales");
+        s.streamer.enabled = false;
+        s.sink_device = Some("hd".into());
+        assert!(!s.mic_only());
+        s.sink_device = None;
+        s.channel_mut(Channel::Aux).device = Some("vm".into());
+        assert!(!s.mic_only());
     }
 
     #[test]
