@@ -193,18 +193,7 @@ impl SonarApp {
     /// Configuración en un clic: reparte los dispositivos virtuales y elige auriculares y micro.
     fn run_auto_setup(&self) {
         let shared = self.shared.clone();
-        self.run_action(move || {
-            use crate::audio::wasapi;
-            use windows::Win32::Media::Audio::{eCapture, eConsole, eRender};
-            let outputs = wasapi::list_devices(eRender)?;
-            let inputs = wasapi::list_devices(eCapture)?;
-            let default_out = wasapi::default_device_id(eRender, eConsole);
-            let default_in = wasapi::default_device_id(eCapture, eConsole);
-            shared
-                .update(|s| crate::virtual_devices::auto_setup(s, &outputs, &inputs, default_out.as_deref(), default_in.as_deref()))
-                .map(|summary| trf!("Listo: {summary}", "Done: {summary}"))
-                .map_err(anyhow::Error::msg)
-        });
+        self.run_action(move || crate::virtual_devices::run_auto_setup(&shared).map(|summary| trf!("Listo: {summary}", "Done: {summary}")));
     }
 
     /// Importa una configuración compartida de SteelSeries Sonar al canal `t`.

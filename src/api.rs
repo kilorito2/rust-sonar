@@ -290,14 +290,8 @@ pub(crate) struct ChannelPatch {
 /// POST /api/setup: configuración en un clic (igual que el botón de Ajustes).
 async fn auto_setup(State(sh): State<AppState>) -> ApiResult {
     let result = tokio::task::spawn_blocking(move || {
-        use crate::audio::wasapi;
-        use windows::Win32::Media::Audio::{eCapture, eConsole, eRender};
-        let _com = wasapi::ComGuard::init();
-        let outputs = wasapi::list_devices(eRender).map_err(|e| format!("{e:#}"))?;
-        let inputs = wasapi::list_devices(eCapture).map_err(|e| format!("{e:#}"))?;
-        let default_out = wasapi::default_device_id(eRender, eConsole);
-        let default_in = wasapi::default_device_id(eCapture, eConsole);
-        let summary = sh.update(|s| crate::virtual_devices::auto_setup(s, &outputs, &inputs, default_out.as_deref(), default_in.as_deref()))?;
+        let _com = crate::audio::wasapi::ComGuard::init();
+        let summary = crate::virtual_devices::run_auto_setup(&sh).map_err(|e| format!("{e:#}"))?;
         Ok::<_, String>((summary, full_state(&sh)))
     })
     .await
