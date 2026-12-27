@@ -1,0 +1,22 @@
+# Avisa si VB-Audio cambia alguno de los paquetes que descarga el instalador: retira los .zip viejos al
+# sacar versión y entonces la instalación falla por el SHA-256 (#14). Si falla, GitHub manda un correo.
+name: VB-Audio downloads
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  pull_request:
+    paths: ["installer/RustSonar.iss", "installer/ui/src/main.rs", ".github/scripts/check-vb-audio.sh", ".github/workflows/vb-audio.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Comprobar los paquetes
+        run: bash .github/scripts/check-vb-audio.sh
