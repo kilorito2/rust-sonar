@@ -11,7 +11,7 @@
 ; tal cual) y se comprueba su SHA-256. Así el instalador se puede distribuir.
 
 #ifndef AppVersion
-  #define AppVersion "0.5.3"
+  #define AppVersion "0.5.4"
 #endif
 #define AppName "Rust Sonar"
 #define AppExe "rust_sonar.exe"
@@ -104,9 +104,11 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; Paquetes oficiales de VB-Audio: se descargan (solo los que falten), se comprueba su SHA-256, se
 ; descomprimen en la carpeta temporal y se borran al terminar.
+; OJO: al sacar versión nueva, VB-Audio cambia el .zip viejo por un aviso de 239 bytes y la instalación
+; falla por el SHA-256 (#14). Hay que poner aquí el nuevo, y su nombre en installer/ui/src/main.rs.
 Source: "{#VbAudio}VBCABLE_Driver_Pack46.zip"; DestName: "VBCABLE_Driver_Pack46.zip"; DestDir: "{tmp}\drivers\vbcable"; ExternalSize: 1324680; Hash: "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: cable; Check: DriverMissing('VBAudioVACMME', 'vbmmecable64')
 Source: "{#VbAudio}HiFiCableAsioBridgeSetup_v1007.zip"; DestName: "HiFiCableAsioBridgeSetup_v1007.zip"; DestDir: "{tmp}\drivers\hificable"; ExternalSize: 4006986; Hash: "3ecf204bfd8579d36bb918f9856eb1eaddd49c75146f5e8a8f59dcb8375ae89a"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: hifi; Check: DriverMissing('VBAudioHFVAIOMME', 'vbhfvaio64')
-Source: "{#VbAudio}Voicemeeter8Setup_v3130.zip"; DestName: "Voicemeeter8Setup_v3130.zip"; DestDir: "{tmp}\drivers\voicemeeter"; ExternalSize: 73948387; Hash: "f0772b275bb6fe0d4b2a5a2fa4d25d1b5a6ee0a8ee02ba79574c9cdd85fb6fa3"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: voicemeeter; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64')
+Source: "{#VbAudio}Voicemeeter8Setup_v3134.zip"; DestName: "Voicemeeter8Setup_v3134.zip"; DestDir: "{tmp}\drivers\voicemeeter"; ExternalSize: 74286138; Hash: "8384a02d8d91ac53a3dcaee9a1b508e43eea8be31247ea8f53be86a59f081b19"; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion deleteafterinstall; Tasks: voicemeeter; Check: DriverMissing('VBVoicemeeterVAIOMME', 'vbvoicemeetervaio64')
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

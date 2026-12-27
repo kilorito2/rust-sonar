@@ -276,7 +276,7 @@ fn detect_drivers() -> Vec<Driver> {
     [
         ("VB-CABLE", tr!("Micrófono virtual (lo que oye Discord)", "Virtual microphone (what Discord hears)"), "VBAudioVACMME", "vbmmecable64", "VBCABLE_Setup_x64.exe", "VBCABLE_Driver_Pack46.zip", "cable"),
         ("Hi-Fi Cable", tr!("Salida del canal Juego", "Game channel output"), "VBAudioHFVAIOMME", "vbhfvaio64", "HiFiCableAsioBridgeSetup.exe", "HiFiCableAsioBridgeSetup_v1007.zip", "hifi"),
-        ("Voicemeeter", tr!("Salidas de Chat, Media y Aux", "Chat, Media and Aux outputs"), "VBVoicemeeterVAIOMME", "vbvoicemeetervaio64", "Voicemeeter8Setup.exe", "Voicemeeter8Setup_v3130.zip", "voicemeeter"),
+        ("Voicemeeter", tr!("Salidas de Chat, Media y Aux", "Chat, Media and Aux outputs"), "VBVoicemeeterVAIOMME", "vbvoicemeetervaio64", "Voicemeeter8Setup.exe", "Voicemeeter8Setup_v3134.zip", "voicemeeter"),
     ]
     .into_iter()
     .map(|(name, purpose, service, package, setup, download, task)| Driver {
@@ -338,6 +338,8 @@ struct Item {
 struct Progress {
     items: Vec<Item>,
     files: usize,
+    /// Paquete cuya descarga falló (Inno aborta toda la instalación).
+    failed_download: Option<&'static str>,
     result: Option<Result<bool, String>>,
     log: Option<PathBuf>,
 }
@@ -398,6 +400,11 @@ impl Progress {
             }
             return;
         }
+        // Texto fijo de Inno (no se traduce con /LANG): sin red, o el paquete ya no es el esperado.
+        if line.contains("PrepareToInstall failed:") {
+            self.failed_download = self.items.iter().find(|it| it.downloading).and_then(|it| it.download);
+            return;
+        }
         if line.contains("Dest filename:") || line.contains("Start extracting archive") {
             self.end_downloads();
         }
@@ -454,6 +461,13 @@ fn exit_message(code: u32) -> String {
         3 | 4 => tr!("Hubo un error durante la instalación. El registro tiene los detalles.", "Something went wrong during the installation. The log has the details.").into(),
         c => trf!("El instalador terminó con el código {c}. El registro tiene los detalles.", "The installer exited with code {c}. The log has the details."),
     }
+}
+
+fn download_message(package: &str) -> String {
+    trf!(
+        "No se pudo descargar {package} de vb-audio.com, o el archivo no es el esperado. Comprueba tu conexión y busca una versión más nueva de Rust Sonar. También puedes desmarcar ese cable e instalar el resto.",
+        "Couldn't download {package} from vb-audio.com, or the file isn't the expected one. Check your connection and look for a newer version of Rust Sonar. You can also untick that cable and install the rest."
+    )
 }
 
 /// Tema guardado en la configuración del usuario, si ya tenía Rust Sonar.
@@ -521,7 +535,8 @@ fn run_install(tasks: String, dir: String, theme: Theme, progress: Arc<Mutex<Pro
         };
         let _ = std::fs::remove_file(&exe);
         if code != 0 {
-            return Err(exit_message(code));
+            let failed = progress.lock().unwrap().failed_download;
+            return Err(failed.map_or_else(|| exit_message(code), download_message));
         }
         save_theme(&dir, theme);
         let restart = std::fs::read(&log).map(|b| String::from_utf8_lossy(&b).contains("Need to restart Windows? Yes")).unwrap_or(false);
@@ -1787,6 +1802,29 @@ mod tests {
         assert_eq!(super::theme_in(r#"{"app_routes":{"theme":"Game"},"name":"theme","theme":"dark"}"#), Some(Theme::Dark));
         assert_eq!(super::theme_in(r#"{"theme":"#), None);
         assert_eq!(super::theme_in(r#"{"presets": [{"name": "\"theme\": \"dark"}]}"#), None);
+    }
+
+    /// Registro de la #14: el tercer paquete ya no era el esperado.
+    #[test]
+    fn failed_download_names_the_package() {
+        let drivers = super::detect_drivers();
+        let mut p = super::Progress::new(&drivers.iter().collect::<Vec<_>>());
+        let url = "Downloading temporary file from https://download.vb-audio.com/Download_CABLE/";
+        for d in &drivers {
+            p.on_log_line(&format!("{url}{}: C:\\tmp\\{}", d.download, d.download));
+        }
+        p.on_log_line("Verification error: File hash is incorrect.");
+        assert_eq!(p.failed_download, None);
+        p.on_log_line("PrepareToInstall failed: Verification of the source file failed: The hash of the file is incorrect.");
+        assert_eq!(p.failed_download, Some(drivers[2].download));
+        assert!(super::download_message(drivers[2].download).contains("Voicemeeter8Setup"));
+
+        // Si las descargas ya habían acabado, el fallo es otro.
+        let mut p = super::Progress::new(&drivers.iter().collect::<Vec<_>>());
+        p.on_log_line(&format!("{url}{}", drivers[0].download));
+        p.on_log_line("Start extracting archive");
+        p.on_log_line("PrepareToInstall failed: x");
+        assert_eq!(p.failed_download, None);
     }
 
     #[test]
