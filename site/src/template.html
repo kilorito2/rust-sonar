@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{page}}">
+<meta property="og:locale" content="{{locale}}">
+<meta property="og:image" content="{{site}}img/card-{{lang}}.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{card_alt}}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="{{page}}">
+<link rel="alternate" hreflang="en" href="{{site}}">
+<link rel="alternate" hreflang="es" href="{{site}}es/">
+<meta name="theme-color" content="#34d399">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/src/style.css">
+<script>document.documentElement.classList.add('js', matchMedia('(max-height: 540px) and (max-width: 559px)').matches ? 'flat' : 'has-3d', /Windows NT/.test(navigator.userAgent) ? 'windows' : 'away')</script>
+<script type="application/json" id="ui">{{ui}}</script>
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#game">{{skip}}</a>
+<canvas id="console" aria-hidden="true"></canvas>
+<p class="tag" data-label="gg" aria-hidden="true">SteelSeries GG <b>275 MB</b></p>
+<p class="tag" data-label="rs" aria-hidden="true">Rust Sonar <b>{{ram}}</b></p>
+
+<header class="top">
+  <a class="brand" href="#game">
+    <svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round"><circle cx="32" cy="32" r="28"/><path d="M21 25v14M32 18v28M43 22v20"/></svg>
+    <span>Rust Sonar</span>
+  </a>
+  <nav class="nav" aria-label="{{nav_label}}">
+    <a href="#game">{{game}}</a><a href="#chat">{{chat}}</a><a href="#media">{{media}}</a><a href="#mic">{{mic}}</a><a href="#aux">{{light}}</a><a href="#app">{{the_app}}</a><a href="#install">{{install}}</a>
+  </nav>
+  <button class="listen" type="button" aria-pressed="false"><span>{{sound}}</span></button>
+  <button class="pause" type="button" aria-pressed="false" aria-label="{{pause}}" title="{{pause}}"></button>
+  <a class="lang" href="{{other_href}}" hreflang="{{other_lang}}" lang="{{other_lang}}">{{other_name}}</a>
+  <a class="download" href="{{download}}">{{download_short}}</a><button class="download send" type="button">{{send_short}}</button>
+</header>
+
+<main>
+<section class="shot" id="game" data-shot data-sky="#34d399" style="--c:var(--game)">
+  <div class="behind"><h1>{{h1}}</h1></div>
+  <div class="front"><div class="copy">
+    <p class="lead">{{game_lead}}</p>
+    <div class="acts"><a class="download" href="{{download}}">{{download_label}}</a><button class="download send" type="button">{{send_label}}</button><button class="listen" type="button" aria-pressed="false">{{listen}}</button><button class="pause" type="button" aria-pressed="false" aria-label="{{pause}}" title="{{pause}}"></button></div>
+    <p class="about on-windows">{{download_note}} {{download_why}}</p>
+    <p class="about on-away">{{away_note}}</p>
+    <p class="hint">{{mix_hint}}</p>
+    <div class="ranges" role="group" aria-label="{{mix_label}}">
+      <label>{{game}}<input type="range" data-fader="game" min="0" max="100"></label>
+      <label>{{chat}}<input type="range" data-fader="chat" min="0" max="100"></label>
+      <label>{{media}}<input type="range" data-fader="media" min="0" max="100"></label>
+      <label>{{aux}}<input type="range" data-fader="aux" min="0" max="100"></label>
+    </div>
+  </div></div>
+</section>
+
+<section class="shot" id="chat" data-shot data-sky="#60a5fa" style="--c:var(--chat)">
+  <div class="front"><div class="copy">
+    <h2>{{chat_h}}</h2>
+    <p class="lead">{{chat_lead}}</p>
+    <label class="switch"><input type="checkbox" id="duck" checked><span></span>{{duck_switch}}</label>
+    <p class="hint">Chat: <span data-talk>{{quiet}}</span></p>
+  </div></div>
+</section>
+
+<section class="shot" id="media" data-shot data-sky="#fbbf24" style="--c:var(--media)">
+  <div class="front"><div class="copy">
+    <h2>{{media_h}}</h2>
+    <p class="lead">{{media_lead}}</p>
+    <div class="presets" role="group" aria-label="{{presets}}">
+      <button type="button" data-preset="0,0,0,0">{{p_flat}}</button>
+      <button type="button" data-preset="9,2,-2,1">{{p_bass}}</button>
+      <button type="button" data-preset="-9,-3,6,3">{{p_voice}}</button>
+      <button type="button" data-preset="2,-6,3,9">{{p_bright}}</button>
+    </div>
+    <p class="hint">{{eq_hint}}</p>
+    <div class="ranges" role="group" aria-label="{{eq_label}}">{{band_ranges}}</div>
+  </div></div>
+</section>
+
+<section class="shot" id="mic" data-shot data-sky="#f472b6" style="--c:var(--mic)">
+  <div class="front"><div class="copy">
+    <h2>{{mic_h}}</h2>
+    <p class="lead">{{mic_lead}}</p>
+    <label class="switch"><input type="checkbox" id="clean"><span></span>{{noise_switch}}</label>
+    <p class="hint">{{noise_hint}}</p>
+  </div></div>
+</section>
+
+<section class="shot" id="aux" data-shot data-sky="#a78bfa" style="--c:var(--aux)">
+  <div class="front"><div class="copy">
+    <h2>{{aux_h}}</h2>
+    <p class="lead">{{aux_lead}}</p>
+    <p class="hint">{{dots_hint}}</p>
+  </div></div>
+</section>
+
+<section class="app" id="app">
+  <h2>{{app_h}}</h2>
+  <p class="lead">{{app_lead}}</p>
+  {{photo_mix}}
+  <dl class="more">{{more_list}}</dl>
+  {{photo_eq}}
+  <dl class="more">{{media_list}}</dl>
+  {{photo_mic}}
+  <dl class="more">{{mic_list}}</dl>
+  <h3>{{bench_h}}</h3>
+  <div class="scroll" tabindex="0" role="region" aria-label="{{bench_label}}"><table>{{bench}}</table></div>
+  <p class="note">{{bench_note}}</p>
+</section>
+
+<section class="shot" id="install" data-shot data-sky="#ededed" style="--c:var(--master)">
+  <div class="front"><div class="copy">
+    <h2>{{install_h}}</h2>
+    <form class="cables" data-installer="{{installer_mb}}" aria-label="{{cables_label}}">
+      <div class="presets"><button type="button" data-cables="111">{{full}}</button><button type="button" data-cables="100">{{mic_only}}</button></div>
+      <label class="switch"><input type="checkbox" checked data-mb="1.3" data-gives="mic"><span></span><b>VB-CABLE</b><small>{{cable_1}}</small></label>
+      <label class="switch"><input type="checkbox" checked data-mb="4.0" data-gives="game"><span></span><b>Hi-Fi Cable</b><small>{{cable_2}}</small></label>
+      <label class="switch"><input type="checkbox" checked data-mb="74.3" data-gives="chat media aux"><span></span><b>Voicemeeter</b><small>{{cable_3}}</small></label>
+      <ul class="lamps"><li data-lamp="game">{{game}}</li><li data-lamp="chat">{{chat}}</li><li data-lamp="media">{{media}}</li><li data-lamp="aux">{{aux}}</li><li data-lamp="mic">{{mic}}</li></ul>
+      <p class="total">{{total}} <output>{{total_default}}</output></p>
+      <p class="hint">{{total_note}}</p>
+    </form>
+  </div></div>
+</section>
+
+<section class="steps" id="steps">
+  <h2>{{steps_h}}</h2>
+  <p class="lead">{{install_lead}}</p>
+  <ol>{{steps}}</ol>
+  <div class="end">
+    <div><h3>{{faq_h}}</h3>{{faq}}</div>
+    <div class="last"><a class="download" href="{{download}}">{{download_label}}</a><button class="download send" type="button">{{send_label}}</button><p class="note on-windows">{{download_note}}</p><p class="note on-away">{{away_note}}</p></div>
+  </div>
+  <footer><p>{{footer}}</p></footer>
+</section>
+</main>
+
+<dialog class="next" aria-labelledby="next-h">
+  <h2 id="next-h" tabindex="-1">{{next_h}}</h2>
+  <p>{{next_lead}}</p>
+  <div class="warnings">
+    <div><div class="win" aria-hidden="true"><b>{{ss_title}}</b><i></i><i></i><u class="press">{{ss_more}}</u><span class="keys"><span>{{ss_dont}}</span></span></div><p>{{next_1}}</p></div>
+    <div><div class="win" aria-hidden="true"><b>{{ss_title}}</b><i></i><small>{{ss_pub}}</small><span class="keys"><span class="press">{{ss_run}}</span><span>{{ss_dont}}</span></span></div><p>{{next_2}}</p></div>
+  </div>
+  <p>{{next_rest}}</p>
+  <p class="again">{{next_again}}</p>
+  <button class="close" type="button" aria-label="{{close}}"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+</dialog>
+<p class="sent" role="status"></p>
+</body>
+</html>
