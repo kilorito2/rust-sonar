@@ -1,0 +1,9 @@
+/dist
+/node_modules
+# Las escribe build.mjs
+/index.html
+/es
+# Informes de trabajo (no se publican)
+/.impeccable
+# Tomas sin revelar (25 MB cada una); las que se publican están en public/img
+/shots/raw

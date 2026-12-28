@@ -1,0 +1,413 @@
+@font-face {
+  font-family: Archivo;
+  src: url(/fonts/archivo.woff2) format('woff2');
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+/* El fondo cambia en cada cuadro del recorrido. Sin herencia, eso repinta el fondo y la barra; no recalcula la página. */
+@property --sky { syntax: "<color>"; inherits: false; initial-value: #34d399; }
+:root {
+  --game: #34d399; --chat: #60a5fa; --media: #fbbf24; --aux: #a78bfa; --mic: #f472b6; --master: #ededed;
+  --ink: #0a0a0a;
+  --pad: clamp(20px, 3.4vw, 64px);
+  --ease: cubic-bezier(.23, 1, .32, 1);
+  --frame: wide;
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--sky, var(--game)); scrollbar-color: var(--ink) transparent; scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { font: 400 18px/1.5 Archivo, "Segoe UI", system-ui, sans-serif; color: var(--ink); overflow-x: clip; }
+a { color: inherit; text-underline-offset: .2em; }
+@media (hover: hover) { :is(p, li) a:not(.download):hover { text-decoration-thickness: 2px; } }
+p, dd, li { text-wrap: pretty; }
+::selection { background: var(--ink); color: #fff; }
+:is(.app, .on-dark .top, .win, .download) ::selection, .download::selection { background: #fff; color: var(--ink); }
+img { display: block; width: 100%; height: auto; }
+button, input { font: inherit; color: inherit; }
+/* El anillo contrasta con el fondo, no con el texto del botón. */
+:focus-visible { outline: 3px solid var(--ring, var(--ink)); outline-offset: 3px; }
+.app, .on-dark :is(.top, .skip) { --ring: #fff; }
+.skip { position: fixed; z-index: 9; left: 12px; top: -80px; background: var(--ink); color: #fff; padding: 12px 18px; }
+.skip:focus { top: 12px; }
+
+/* Capas: el titular va detrás de la consola; el resto del texto, delante. */
+#console { position: fixed; inset: 0; width: 100%; height: 100%; height: 100lvh; z-index: 1; opacity: 0; display: none; transition: opacity .7s; }
+.has-3d #console { display: block; }
+.lit #console { opacity: 1; }
+.grabbing, .grabbing * { cursor: grabbing !important; user-select: none; }
+
+/* --- Barra --- */
+.top { contain: layout; position: fixed; z-index: 5; inset: 0 0 auto; height: 76px; padding-inline: var(--pad); display: flex; align-items: center; gap: 22px; font-size: 16px; transition: color .3s; }
+.top a:not(.download) { text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 19px; margin-right: auto; }
+.nav { display: flex; gap: 4px; }
+.nav a { padding: 10px; font-stretch: 100%; transition: font-stretch .35s var(--ease), font-weight .35s var(--ease); }
+.nav a:hover { font-weight: 650; }
+.nav a[aria-current] { font-weight: 800; font-stretch: 112%; }
+.lang { padding: 10px 0; }
+@media (hover: hover) { .top .lang:hover { text-decoration: underline; } }
+.on-dark { scrollbar-color: #f2f2f2 var(--ink); }
+.on-dark .top { color: #f2f2f2; background: var(--ink); }
+.on-page .top { background: var(--master); }
+
+.download { display: inline-block; border: 0; cursor: pointer; background: var(--ink); color: #fff; font-weight: 700; text-decoration: none; border-radius: 10px; padding: 14px 24px; transition: font-stretch .35s var(--ease), background .2s; }
+.download:hover { font-stretch: 114%; }
+.download:active { font-stretch: 92%; }
+.top .download { padding: 10px 18px; }
+.on-dark .top .download { background: #fff; color: var(--ink); }
+.listen, .presets button { min-height: 46px; padding: 0 18px; border-radius: 10px; border: 2px solid currentColor; background: none; font-weight: 650; cursor: pointer; transition: background .2s, color .2s; }
+.top .listen { min-height: 42px; padding: 0 14px; }
+.listen::before { content: ""; display: inline-block; width: 15px; height: 13px; margin-right: 10px; background: linear-gradient(currentColor 0 0) 0 100% / 3px 40%, linear-gradient(currentColor 0 0) 50% 100% / 3px 40%, linear-gradient(currentColor 0 0) 100% 100% / 3px 40%; background-repeat: no-repeat; }
+.listen.playing::before { animation: vu .7s steps(5) infinite alternate; }
+@keyframes vu { 0% { background-size: 3px 90%, 3px 30%, 3px 60%; } 50% { background-size: 3px 40%, 3px 100%, 3px 30%; } 100% { background-size: 3px 70%, 3px 50%, 3px 100%; } }
+.paused .listen::before { animation-play-state: paused; }
+/* Pausa y, apretada, play. Va pegada a Sonido: son los dos mandos de lo que la página hace sola. */
+.pause { flex: none; width: 42px; height: 42px; padding: 0; display: grid; place-items: center; border-radius: 10px; border: 2px solid currentColor; background: none; cursor: pointer; transition: background .2s, color .2s; }
+.pause::before { content: ""; width: 14px; height: 15px; background: linear-gradient(currentColor 0 0) 0 0 / 5px 100% no-repeat, linear-gradient(currentColor 0 0) 100% 0 / 5px 100% no-repeat; }
+.pause[aria-pressed=true]::before { width: 13px; translate: 1px 0; background: linear-gradient(currentColor 0 0); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.top .pause { margin-left: -12px; }
+.acts .pause { display: none; }
+@media (hover: hover) { :is(.listen, .pause, .presets button):not([aria-pressed=true]):hover { background: rgb(0 0 0 / .1); } }
+:is(.listen, .pause, .presets button)[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.on-dark .top :is(.listen, .pause)[aria-pressed=true] { background: #fff; border-color: #fff; color: var(--ink); }
+
+/* Fuera de Windows no se ofrece un .exe: se manda el enlace al PC. */
+.away a.download, html:not(.away) .send, .away .on-windows, html:not(.away) .on-away { display: none; }
+/* Al apretar, las teclas de la página bajan como las de la consola. */
+:is(.listen, .pause, .presets button):active { translate: 0 2px; }
+/* Lo que no puede funcionar no se muestra: sin consola nada se mueve solo; sin JavaScript no hay controles. */
+html:not(.has-3d) :is(.pause, #chat .hint), html:not(.js) :is(.listen, .presets, .ranges, #chat .switch, #mic .switch, #mic .hint) { display: none; }
+.about { font-size: 16px; margin-top: 12px; text-wrap: balance; }
+
+/* --- Tomas --- */
+.shot { position: relative; background: var(--c); display: grid; }
+/* `--h` es el alto real del texto (lo mide main.js). Si no entra en la pantalla, la parada se alarga eso mismo. */
+.has-3d .shot { background: none; --more: max(0px, var(--h, 100svh) - 100svh); min-height: calc(230svh + var(--more)); }
+.has-3d #game { min-height: calc(180svh + var(--more)); }
+.has-3d #aux { min-height: calc(300svh + var(--more)); }
+.behind, .front { grid-area: 1 / 1; padding: 96px var(--pad) 40px; pointer-events: none; }
+html:not(.has-3d) #game .front { grid-row: 2; padding-top: 0; }
+.has-3d :is(.behind, .front) { position: sticky; top: 0; height: 100svh; }
+/* Se fija por abajo: primero se desliza hasta mostrar el final y recién ahí se queda quieto. */
+.has-3d .front { height: auto; min-height: 100svh; align-self: start; top: min(0px, 100svh - var(--h, 100svh)); }
+.front { display: flex; align-items: center; z-index: 2; }
+.behind { z-index: 0; }
+.copy { width: min(38vw, 780px); }
+.copy > * { pointer-events: auto; }
+.copy > :is(h2, .lead, .hint) { pointer-events: none; }
+/* Entre dos paradas la consola viaja sola: el texto se apaga al soltarse y se enciende al llegar. */
+.has-3d .copy:not(:focus-within) { opacity: var(--seen, 1); }
+.has-3d .gone .copy:not(:focus-within) > * { pointer-events: none; }
+
+h1, h2 { font-weight: 760; letter-spacing: -.04em; text-wrap: balance; word-spacing: .04em; }
+h1 { font-size: min(7.3vw, 16svh); line-height: .92; margin-top: 14px; }
+/* Con la consola en camino, la palabra espera en silencio y crece con el fader. */
+.js h1 { --v: 0; }
+h1 span { display: block; white-space: nowrap; }
+h1 b { font-weight: inherit; }
+/* El «volumen» de la palabra: lo mueve el fader de Juego. */
+h1 em { font-style: normal; font-stretch: calc(62% + 63% * var(--v, .8)); font-weight: calc(140 + 760 * var(--v, .8)); }
+h2 { font-size: clamp(42px, min(5.4vw, 11svh), 104px); line-height: .96; }
+/* Una frase por renglón: el corte cae donde cae la voz. */
+h2 span { display: block; }
+h3 { font-size: 30px; line-height: 1.15; letter-spacing: -.02em; }
+.lead { font-size: clamp(19px, 1.55vw, 25px); line-height: 1.38; margin: 26px 0 30px; max-width: 32em; }
+.hint { font-size: 16px; margin-top: 18px; }
+#game .front { align-items: flex-end; justify-content: flex-start; }
+#game .copy { width: min(31vw, 460px); }
+#game .lead { margin: 0 0 20px; font-size: clamp(17px, 1.3vw, 21px); }
+#game .hint { margin-top: 12px; }
+.acts { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* El menú se lee aunque la consola pase por detrás. */
+.top::before { --sky: inherit; content: ""; position: absolute; z-index: -1; inset: 0 0 -24px; background: linear-gradient(var(--sky, var(--game)) 62%, transparent); pointer-events: none; }
+.on-dark .top::before, .on-page .top::before { content: none; }
+.has-3d #media .front { justify-content: flex-end; }
+#aux .front { align-items: flex-start; padding-top: 112px; }
+#aux .copy { width: min(56vw, 1060px); }
+
+/* Los controles de la consola, para teclado y lectores de pantalla: se ven al llegar con Tab. */
+.ranges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; font-size: 14px; }
+.has-3d .ranges:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ranges label { display: block; }
+.ranges input { width: 100%; margin-top: 8px; accent-color: var(--ink); }
+.ranges:focus-within { margin-top: 14px; }
+/* Sin consola no hay fader verde que agarrar: quedan los deslizadores. */
+html:not(.has-3d) #game .hint { display: none; }
+html:not(.has-3d) .ranges { margin-top: 18px; }
+
+/* Cambio de idioma: cada palabra nueva se enciende como un LED y toma la tinta de su texto. */
+.fresh { animation: fresh .5s linear both; }
+@keyframes fresh { from { opacity: 0; color: var(--flash, #fff); } 35% { opacity: 1; color: var(--flash, #fff); } }
+.app, .steps, #install, .on-dark .top, .on-page .top { --flash: var(--aux); }
+.turning { overflow-anchor: none; }
+.tag { position: fixed; z-index: 3; left: 0; top: 0; opacity: 0; pointer-events: none; text-align: center; white-space: nowrap; font-size: 17px; line-height: 1.05; will-change: transform; }
+.tag b { display: block; font-size: clamp(28px, 3vw, 54px); letter-spacing: -.03em; font-weight: 780; }
+html:not(.has-3d) .tag { display: none; }
+
+/* A un lado de la consola, cada texto termina antes de su borde o de sus cables. */
+@media (min-width: 861px) and (min-height: 541px) and (min-aspect-ratio: 17/20) {
+  #game .copy { width: min(27.5vw, 460px); }
+  #game .acts { margin-right: -5.5vw; }
+  #chat h2 { font-size: clamp(38px, min(4.4vw, 11svh), 92px); }
+  #chat h2 { max-width: 32vw; }
+  #chat :is(.lead, .switch) { max-width: 29.5vw; }
+  #media .copy { width: min(36vw, 700px); }
+  #mic :is(.lead, .hint) { max-width: 33vw; }
+  .cables { max-width: min(420px, 27.5vw); }
+  .cables .presets { margin-bottom: 8px; }
+  /* Abajo está la consola, tapando el pie: el texto se centra en lo que queda. */
+  #mic .front { padding-bottom: 14svh; }
+}
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 861px) and (max-width: 1180px) { .presets { gap: 6px; } .presets button { padding: 0 11px; font-size: 16px; } }
+.switch { display: grid; grid-template-columns: 58px 1fr; column-gap: 16px; align-items: center; min-height: 46px; cursor: pointer; font-weight: 650; text-wrap: balance; }
+.switch input { position: absolute; opacity: 0; }
+.switch > span { width: 58px; height: 32px; border-radius: 16px; border: 2px solid var(--ink); position: relative; transition: background .2s; }
+.switch > span::after { content: ""; position: absolute; left: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); transition: transform .3s var(--ease), background .2s; }
+.switch :checked + span { background: var(--ink); }
+.switch :checked + span::after { transform: translateX(26px); background: #fff; }
+@media (hover: hover) { .switch:hover :not(:checked) + span { background: rgb(0 0 0 / .1); } }
+.switch :focus-visible + span { outline: 3px solid var(--ink); outline-offset: 3px; }
+.switch small { grid-column: 2; font-size: 15px; font-weight: 400; }
+
+#install h2 { font-size: clamp(38px, min(4.6vw, 9svh), 84px); margin-bottom: 26px; }
+.cables { display: grid; gap: 12px; }
+.lamps { list-style: none; padding: 16px 0 0; display: flex; flex-wrap: wrap; gap: 4px clamp(9px, 1.2vw, 18px); border-top: 2px solid var(--ink); }
+.lamps li { text-decoration: line-through; color: #5c5c5c; }
+.lamps li.on { text-decoration: none; color: var(--ink); font-weight: 700; }
+.total { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; }
+.cables .hint { margin-top: 0; font-size: 15px; line-height: 1.4; }
+.total { white-space: nowrap; }
+.total output { font-size: clamp(26px, 2.6vw, 38px); line-height: 1; font-weight: 780; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+
+/* --- Después de descargar: lo que va a mostrar Windows ---
+   La carcasa es la de la consola; las ventanas son un dibujo, con el botón que hay que pulsar encendido. */
+.next { position: fixed; z-index: 8; inset: auto auto max(16px, 3vh) 50%; width: min(860px, 100vw - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; translate: -50% 0; border: 0; border-radius: 26px; padding: 34px 38px 28px; background: #f3efe7; color: var(--ink); box-shadow: 0 1px 0 #fff inset, 0 30px 80px -12px rgb(0 0 0 / .55); }
+.next[open] { animation: rise .6s var(--ease); }
+@keyframes rise { from { translate: -50% 60px; opacity: 0; } }
+@keyframes fall { from { translate: -50% -24px; opacity: 0; } }
+.next h2 { font-size: clamp(27px, 3.2vw, 40px); line-height: 1.04; letter-spacing: -.03em; padding-right: 48px; outline: none; }
+.next h2 + p { margin-top: 12px; max-width: 62ch; }
+.warnings { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 22px 0 18px; }
+.warnings p { margin-top: 10px; }
+.win { background: #1f58b8; color: #fff; padding: 18px; min-height: 176px; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; font: 400 14px/1.3 "Segoe UI", system-ui, sans-serif; }
+.win small { font-size: 14px; }
+.win b { font-size: 19px; font-weight: 400; margin-bottom: 2px; }
+.win i { height: 7px; width: 92%; background: rgb(255 255 255 / .34); }
+.win i + i { width: 64%; }
+.keys { display: flex; flex-wrap: wrap; gap: 8px; margin: auto 0 0 auto; }
+.keys span { padding: 6px 14px; border: 1px solid rgb(255 255 255 / .55); }
+.win .press { background: var(--media); color: var(--ink); border-color: var(--media); font-weight: 600; box-shadow: 0 0 0 4px rgb(251 191 36 / .35); }
+.win u.press { padding: 1px 5px; }
+.again { font-size: 16px; margin-top: 6px; }
+.close { position: absolute; top: 22px; right: 22px; width: 46px; height: 46px; display: grid; place-items: center; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+@media (hover: hover) { .close:hover { background: rgb(0 0 0 / .1); } }
+
+/* Avisos cortos: enlace copiado, sin sonido, sin internet. Misma carcasa que el panel. */
+.sent { position: fixed; z-index: 9; left: 50%; bottom: max(16px, 3vh); translate: -50% 0; width: max-content; max-width: min(480px, 100vw - 32px); }
+.sent:not(:empty) { padding: 16px 24px; border-radius: 18px; background: #f3efe7; color: var(--ink); font-size: 17px; line-height: 1.4; font-weight: 650; text-align: center; text-wrap: balance; box-shadow: 0 1px 0 #fff inset, 0 24px 60px -12px rgb(0 0 0 / .55); animation: rise .5s var(--ease); }
+.sent b { display: block; overflow-wrap: anywhere; user-select: all; }
+
+/* --- La app de verdad --- */
+.app { position: relative; z-index: 4; background: var(--ink); color: #f2f2f2; padding: clamp(100px, 18vh, 200px) var(--pad); }
+.app > h2 { font-size: clamp(44px, 8.4vw, 168px); max-width: 11em; }
+/* Fotos a sangre. Sus negros son la tinta del fondo: se funden arriba y abajo, sin marco. */
+.photo { position: relative; margin: 0 calc(-1 * var(--pad)); overflow: clip; -webkit-mask: linear-gradient(transparent, #000 7%, #000 93%, transparent); mask: linear-gradient(transparent, #000 7%, #000 93%, transparent); }
+.photo img { aspect-ratio: 2.1; object-fit: cover; }
+/* Al cambiar de idioma, la foto nueva entra encima de la anterior. */
+.photo .over { position: absolute; inset: 0; }
+.photo.mix { margin-top: clamp(4px, 1.4vw, 28px); }
+.more + .photo { margin-top: clamp(56px, 9vh, 120px); }
+/* La cámara se acerca con el recorrido. */
+@supports (animation-timeline: view()) {
+  .photo img { animation: dolly linear both; animation-timeline: view(); transform-origin: 50% 45%; }
+  @keyframes dolly { from { transform: none; } to { transform: scale(1.05); } }
+}
+dl { margin-top: 28px; }
+dt { font-weight: 700; border-top: 1px solid #4a4a4a; padding-top: 14px; }
+dd { margin: 2px 0 22px; max-width: 56ch; color: #b8b8b8; }
+.more { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 clamp(24px, 3vw, 56px); }
+.app h3 { margin: 72px 0 20px; }
+/* Son ocho: de a cuatro o de a dos, sin huecos. */
+@media (min-width: 640px) { .mix + .more { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 1181px) { .mix + .more { grid-template-columns: repeat(4, 1fr); } }
+.note { font-size: 15px; margin-top: 16px; max-width: 74ch; }
+.app .note { color: #a8a8a8; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: clamp(18px, 2vw, 32px); letter-spacing: -.01em; }
+th, td { text-align: right; padding: 14px 0 14px 16px; border-bottom: 1px solid #3a3a3a; font-weight: 400; }
+td { white-space: nowrap; }
+th:first-child { text-align: left; padding-left: 0; }
+thead th { font-size: 16px; color: #a8a8a8; }
+td:nth-child(2) { font-weight: 760; color: var(--aux); }
+
+/* --- Pasos --- */
+.steps { position: relative; z-index: 4; background: var(--master); padding: clamp(80px, 14vh, 160px) var(--pad) 48px; }
+ol { list-style: none; padding: 0; counter-reset: s; display: grid; grid-template-columns: repeat(4, 1fr); gap: clamp(20px, 2.4vw, 44px); margin: 56px 0 96px; }
+ol li { counter-increment: s; border-top: 3px solid var(--ink); padding-top: 14px; font-size: 17px; }
+ol li::before { content: counter(s); display: block; font-size: clamp(80px, 9vw, 170px); line-height: .95; font-weight: 800; letter-spacing: -.05em; margin-bottom: 14px; }
+ol b { display: block; font-size: 21px; line-height: 1.2; margin-bottom: 6px; }
+.end { display: grid; grid-template-columns: 1.3fr 1fr; gap: clamp(32px, 6vw, 120px); align-items: end; }
+.last .download { display: block; width: 100%; text-align: center; font-size: clamp(22px, 2.2vw, 34px); padding: 26px; }
+details { border-bottom: 1px solid var(--ink); }
+summary { display: flex; justify-content: space-between; align-items: center; gap: 20px; font-weight: 700; padding: 15px 0; min-height: 46px; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+/* Más y, abierta, menos: dos barras, como la pausa. */
+summary::after { content: ""; flex: none; width: 16px; height: 16px; margin-right: 4px; background: linear-gradient(currentColor 0 0) 50% / 100% 3px no-repeat, linear-gradient(currentColor 0 0) 50% / 3px 100% no-repeat; transition: background-size .3s var(--ease); }
+[open] > summary::after { background-size: 100% 3px, 3px 0; }
+@media (hover: hover) { summary:hover { text-decoration: underline; text-underline-offset: .2em; } }
+details p, details pre { padding-bottom: 18px; max-width: 62ch; }
+pre { font: 15px/1.6 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+footer { margin-top: 72px; font-size: 15px; }
+
+@media (max-width: 1180px) { .nav { display: none; } }
+@media (max-height: 720px) and (min-width: 861px) { .cables { gap: 5px; } .cables .lamps { padding-top: 9px; } #install h2 { margin-bottom: 14px; } }
+
+/* --- Página angosta --- */
+@media (max-width: 860px), (max-aspect-ratio: 17/20) {
+  .next { padding: 26px 20px 20px; border-radius: 20px; }
+  .end { grid-template-columns: 1fr; }
+  .photo img { aspect-ratio: 1; }
+  .photo.mix img { object-position: 42% 50%; }
+  .photo.eq img { object-position: 40% 50%; }
+  .photo.mic img { object-position: 60% 50%; }
+  ol { grid-template-columns: 1fr; margin: 32px 0 64px; }
+  ol li { display: grid; grid-template-columns: 74px 1fr; }
+  ol li::before { font-size: 64px; }
+  th, td { padding-left: 10px; font-size: 17px; }
+  thead th { font-size: 14px; }
+}
+
+/* `--frame` le dice a main.js cómo encuadrar la consola:
+   wide = texto a un lado · tall = texto arriba, consola en el hueco de abajo · low = a un lado, con poco alto
+   flat = no entran los dos: sin consola, todo en columna. */
+
+/* --- Vertical --- */
+@media (max-width: 559px), (min-height: 541px) and (max-width: 860px), (min-height: 541px) and (max-aspect-ratio: 17/20) {
+  :root { --frame: tall; }
+  .top { height: 64px; gap: 14px; white-space: nowrap; }
+  .top::before { bottom: -8px; background: linear-gradient(var(--sky, var(--game)) 90%, transparent); }
+  /* Pasada la portada, la barra se encoge y queda siempre a mano el botón principal. */
+  .top .download { padding: 0 14px; min-height: 44px; line-height: 44px; }
+  html:not(.moved) .top .download { display: none; }
+  .moved .top { gap: 12px; }
+  .moved .top :is(.brand, .listen) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .moved .top .listen { flex: none; width: 44px; padding: 0; }
+  .moved .top .listen::before { margin: 0; }
+  .top .listen { min-height: 44px; }
+  .pause { width: 44px; height: 44px; }
+  .top .pause { margin-left: 0; }
+  /* En la portada la barra no tiene lugar: la pausa va al lado del botón principal. */
+  html:not(.moved) .top .pause { display: none; }
+  .has-3d .acts .pause { display: grid; width: 52px; height: auto; min-height: 52px; }
+  .acts { flex-wrap: nowrap; }
+  /* El aviso baja desde la barra: abajo está el botón que se acaba de tocar. */
+  .sent { bottom: auto; top: 76px; }
+  .sent:not(:empty) { animation-name: fall; }
+  .has-3d .behind { opacity: var(--seen, 1); }
+  .has-3d #aux .hint { opacity: var(--stood, 1); }
+  .behind, .front { padding: 76px var(--pad) 24px; }
+  /* Lo mínimo que se le guarda a la consola debajo del texto. */
+  .has-3d .shot:not(#game) .front { align-items: flex-start; padding-bottom: min(56vw, 36svh); }
+  .copy, #game .copy { width: 100%; }
+  h1 { font-size: min(18vw, 9.6svh); }
+  h1 b { display: block; }
+  .behind { z-index: 2; }
+  h2, #install h2 { font-size: clamp(38px, min(11vw, 7svh), 84px); }
+  .lead { margin: 14px 0 18px; font-size: 18px; }
+  .has-3d #game .front { align-items: flex-end; padding-bottom: 14px; }
+  #game .lead { font-size: 17px; margin-bottom: 14px; }
+  #game .listen { display: none; }
+  .about { margin-top: 10px; }
+  .has-3d #game .on-away { display: none; }
+  #game .hint { margin-top: 8px; }
+  #game .download { width: 100%; text-align: center; }
+  #aux .front { padding-top: 76px; }
+  #aux .copy { width: 100%; }
+  .hint { margin-top: 10px; }
+  /* Cuatro teclas en una fila, en cualquier idioma. */
+  #media .presets { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; max-width: 420px; }
+  #media .presets button { padding: 0 4px; font-size: 15px; }
+  #install h2 { margin-bottom: 14px; }
+  .cables { gap: 4px; }
+  .cables .presets { margin-bottom: 6px; }
+  .cables .lamps { padding-top: 10px; column-gap: 18px; }
+  .total output { font-size: clamp(30px, 9.6vw, 38px); }
+}
+@media (max-width: 380px) { html:not(.moved) .top { gap: 10px; } html:not(.moved) .top .listen::before { display: none; } .cables .lamps { column-gap: 13px; } }
+@media (max-width: 340px) { #game .acts .download { padding-inline: 5px; } html:not(.moved) .top { gap: 8px; padding-inline: 14px; } html:not(.moved) .brand { gap: 8px; font-size: 17px; } .moved .brand { display: none; } .moved .top { justify-content: space-between; gap: 8px; padding-inline: 14px; } }
+@media (max-width: 860px) and (min-height: 541px) and (max-height: 700px) {
+  h1 { font-size: min(18vw, 8.4svh); }
+  h2, #install h2 { font-size: clamp(32px, min(10vw, 6.4svh), 60px); }
+  .lead, #game .lead { font-size: 16px; }
+  .has-3d #game .hint { display: none; }
+}
+
+/* --- Baja: celular acostado, o una ventana de PC con el zoom al 200 % --- */
+@media (max-height: 540px) and (min-width: 560px) {
+  :root { --frame: low; }
+  .top { height: 64px; gap: 16px; white-space: nowrap; }
+  .top::before { bottom: -8px; background: linear-gradient(var(--sky, var(--game)) 90%, transparent); }
+  .top .listen { min-height: 44px; }
+  .pause { width: 44px; height: 44px; }
+  .top .pause { margin-left: -6px; }
+  .behind, .front, #aux .front { padding: 76px var(--pad) 24px; }
+  .copy, #game .copy, #aux .copy { width: 42vw; }
+  /* La portada no se fija: el titular cruza detrás de la consola y el texto sigue debajo, a la izquierda. */
+  .has-3d #game { grid-template-rows: auto 1fr; min-height: 160svh; }
+  .has-3d #game :is(.behind, .front) { position: relative; top: 0; height: auto; min-height: 0; }
+  .has-3d #game .behind { padding-bottom: 0; }
+  .has-3d #game .front { grid-row: 2; padding-top: 14px; }
+  h1 { margin-top: 0; }
+  h2, #install h2 { font-size: clamp(28px, min(4.6vw, 11svh), 52px); }
+  #install h2 { margin-bottom: 12px; }
+  .lead, #game .lead { font-size: 16px; margin: 10px 0 14px; }
+  .hint, #game .hint { margin-top: 10px; }
+  #game .listen { display: none; }
+  .cables { gap: 4px; }
+  .cables .lamps { padding-top: 8px; }
+  .total output { font-size: 30px; }
+}
+
+@media (max-height: 540px) and (min-width: 560px) and (max-width: 620px) { .top { gap: 11px; } }
+
+/* --- Mínima: zoom al 400 % --- */
+@media (max-height: 540px) and (max-width: 559px) {
+  :root { --frame: flat; }
+  .top { position: absolute; }
+  .behind { padding: 72px var(--pad) 0; }
+  .front { padding: 40px var(--pad); }
+  html:not(.has-3d) #game .front { padding-top: 14px; }
+  .ranges { grid-template-columns: 1fr 1fr; }
+  .ranges label { min-width: 0; }
+  h1 { font-size: min(15vw, 64px); margin-top: 0; }
+  h2, #install h2 { font-size: clamp(30px, 10vw, 44px); }
+}
+
+/* --- Alto contraste de Windows: los fondos desaparecen, así que cada estado se dibuja con los colores del sistema --- */
+@media (forced-colors: active) {
+  .top { background: Canvas; border-bottom: 1px solid CanvasText; }
+  .top::before { content: none; }
+  .download, .sent:not(:empty), .next { border: 2px solid CanvasText; }
+  .on-dark .top .download { background: ButtonFace; }
+  :is(.listen, .pause, .presets button) { border-color: ButtonText; }
+  :is(.listen, .pause, .presets button)[aria-pressed=true], .on-dark .top :is(.listen, .pause)[aria-pressed=true] { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+  :is(.listen, .pause)::before { forced-color-adjust: none; color: ButtonText; }
+  :is(.listen, .pause)[aria-pressed=true]::before { color: HighlightText; }
+  summary::after { forced-color-adjust: none; color: CanvasText; }
+  .switch > span { forced-color-adjust: none; background: Canvas; border-color: CanvasText; }
+  .switch > span::after { background: CanvasText; }
+  .switch :checked + span { background: Highlight; border-color: Highlight; }
+  .switch :checked + span::after { background: HighlightText; }
+  .switch :focus-visible + span { outline-color: CanvasText; }
+  .lamps li:not(.on) { color: GrayText; }
+  .win { border: 1px solid CanvasText; }
+  .win i { background: GrayText; forced-color-adjust: none; }
+  .win .press { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; animation: none !important; }
+}
