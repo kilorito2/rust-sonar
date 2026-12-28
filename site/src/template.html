@@ -22,12 +22,13 @@
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/src/style.css">
-<script>document.documentElement.classList.add('js', matchMedia('(max-height: 540px) and (max-width: 559px)').matches ? 'flat' : 'has-3d', /Windows NT/.test(navigator.userAgent) ? 'windows' : 'away')</script>
+<script>{ const is = (q) => matchMedia(q).matches, flat = is('(max-height: 540px) and (max-width: 559px)'), l = document.documentElement.classList; l.add('js', flat ? 'flat' : 'has-3d', /Windows NT/.test(navigator.userAgent) ? 'windows' : 'away'); if (!flat && !is('(prefers-reduced-motion: reduce)') && !is('(forced-colors: active)')) l.add('loading'); }</script>
 <script type="application/json" id="ui">{{ui}}</script>
 <script type="module" src="/src/main.js"></script>
 </head>
 <body>
 <a class="skip" href="#game">{{skip}}</a>
+<div class="load" aria-hidden="true"><i>{{game}}</i><i>{{chat}}</i><i>{{media}}</i><i>{{mic}}</i><i>{{aux}}</i></div>
 <canvas id="console" aria-hidden="true"></canvas>
 <p class="tag" data-label="gg" aria-hidden="true">SteelSeries GG <b>275 MB</b></p>
 <p class="tag" data-label="rs" aria-hidden="true">Rust Sonar <b>{{ram}}</b></p>

@@ -37,6 +37,34 @@ button, input { font: inherit; color: inherit; }
 .lit #console { opacity: 1; }
 .grabbing, .grabbing * { cursor: grabbing !important; user-select: none; }
 
+/* --- Carga: los cinco canales como medidores. Cada uno sube cuando termina una parte de la consola (main.js). --- */
+.load { display: none; position: fixed; inset: 0; z-index: 10; grid-template-columns: repeat(5, 1fr); overflow: hidden; background: var(--ink); }
+.loading { scroll-behavior: auto; } /* con un enlace a una sección, el viaje hasta ella no se ve */
+.loading .load { display: grid; animation: give-up .3s 5s forwards; } /* si el código no llega nunca, la página se abre igual */
+@keyframes give-up { to { opacity: 0; visibility: hidden; } }
+/* Veinte segmentos por columna: los tres de abajo son la placa con el nombre. */
+.load i { --k: 0; position: relative; overflow: hidden; display: flex; align-items: flex-end; padding: 0 0 1.1svh 1.1vw; font: 760 min(6vw, 11svh)/1 Archivo, "Segoe UI", system-ui, sans-serif; letter-spacing: -.04em; color: var(--ink);
+  background: linear-gradient(var(--c) 0 0) 0 100% / 100% 15% no-repeat, repeating-linear-gradient(to top, transparent 0 .5svh, var(--c) .5svh 5svh); border-right: .5svh solid var(--ink); }
+.load i:nth-child(1) { --c: var(--game); }
+.load i:nth-child(2) { --c: var(--chat); --k: 1; }
+.load i:nth-child(3) { --c: var(--media); --k: 2; }
+.load i:nth-child(4) { --c: var(--mic); --k: 3; }
+.load i:nth-child(5) { --c: var(--aux); --k: 4; border: 0; }
+/* Lo apagado: un vidrio oscuro que se corre de a un segmento. */
+.load i::after { content: ""; position: absolute; inset: 0 -1px; background: rgb(10 10 10 / .87); }
+.load .up::after { animation: climb .5s steps(17) both; }
+@keyframes climb { from { transform: translateY(-15%); } to { transform: translateY(-100%); } }
+.load:not(.open) i:is(:first-child, .up + i):not(.up)::after { animation: listen .9s steps(1) infinite; }
+@keyframes listen { 0%, 100% { transform: translateY(-15%); } 25% { transform: translateY(-25%); } 45% { transform: translateY(-20%); } 65% { transform: translateY(-35%); } 80% { transform: translateY(-20%); } }
+/* Al abrir, el canal de la sección que está detrás ocupa la pantalla y se vuelve su fondo. */
+.load i::before { content: ""; position: absolute; z-index: 1; inset: 0; background: var(--c); opacity: 0; transform-origin: calc(var(--k) * 25%); }
+.load .fill { z-index: 1; overflow: visible; }
+.load .fill::before { animation: solid .16s both, widen .54s .04s cubic-bezier(.7, 0, .2, 1) both; }
+@keyframes solid { to { opacity: 1; } }
+@keyframes widen { to { transform: scaleX(6); } }
+.load.open { animation: reveal .3s .46s both; }
+@keyframes reveal { to { opacity: 0; } }
+
 /* --- Barra --- */
 .top { contain: layout; position: fixed; z-index: 5; inset: 0 0 auto; height: 76px; padding-inline: var(--pad); display: flex; align-items: center; gap: 22px; font-size: 16px; transition: color .3s; }
 .top a:not(.download) { text-decoration: none; }

@@ -553,6 +553,37 @@ for (const n of ['pointerenter', 'focus']) link.addEventListener(n, () => {
 });
 addEventListener('popstate', () => { if (location.pathname !== path) speak(location.href, false); });
 
+// --- Carga: cada canal sube cuando termina de verdad una parte de la consola ---------------------------
+const loader = (() => {
+  if (!root.classList.contains('loading')) return { step() {}, limit() {}, open() {}, opened: Promise.resolve() };
+  const box = $('.load'), bars = [...box.children], skip = ['pointerdown', 'keydown', 'wheel'];
+  let parts = 0, up = 0, busy = false, done, open = () => {
+    open = () => {};
+    skip.forEach((n) => removeEventListener(n, now));
+    const here = $$('main > section').findLast((el) => el.getBoundingClientRect().top <= innerHeight / 2);
+    bars[['game', 'chat', 'media', 'mic', 'aux'].indexOf(here?.id)]?.classList.add('fill');
+    box.classList.add('open');
+    setTimeout(done, 340); // los faders empiezan a subir mientras el color termina de abrirse
+    setTimeout(() => root.classList.remove('loading'), 780);
+  };
+  const now = () => open();
+  /** De a uno, aunque dos partes terminen juntas: así se lee como un medidor. */
+  const raise = () => {
+    busy = up < parts;
+    if (!busy) return;
+    bars[up++].classList.add('up');
+    setTimeout(up < bars.length ? raise : now, up < bars.length ? 100 : 480);
+  };
+  skip.forEach((n) => addEventListener(n, now, { passive: true })); // quien ya quiere usar la página no espera
+  return {
+    step() { parts = Math.min(parts + 1, bars.length); if (!busy) raise(); },
+    /** Con una conexión lenta se abre igual: el texto y la descarga no esperan a la consola. */
+    limit: () => setTimeout(now, 3000),
+    open: now,
+    opened: new Promise((r) => { done = r; }),
+  };
+})();
+
 // --- Arranque: el texto ya se lee; la consola llega cuando está lista ---------------------------------
 let opened = false;
 /** Trae la consola la primera vez que la página tiene lugar para ella. */
@@ -567,24 +598,29 @@ async function start() {
   const giveUp = () => {
     broken = true;
     waiting = false;
+    loader.open();
     desk = null;
     measure();
   };
   await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); // primero se ve el texto: abrir la placa de video frena todo
+  loader.limit();
   const names = text;
+  let ready;
   try {
-    desk = await openDesk($('#console'), names, () => {
+    ready = await openDesk($('#console'), names, () => {
       clearTimeout(gone);
       gone = 0;
       tags();
       if (!lit) requestAnimationFrame(() => root.classList.add('lit'));
       lit = true;
-    }, lost);
+    }, lost, loader.step);
   } catch (e) {
     giveUp();
     console.info('Sin consola 3D:', e.message);
     return;
   }
+  await loader.opened;
+  desk = ready; // recién ahora: con ella puesta, los faders y la palabra ya se mueven
   handle(desk.canvas);
   if (text !== names) desk.tell({ names: text }); // cambió el idioma mientras cargaba
   if (waiting) {

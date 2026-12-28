@@ -5,13 +5,14 @@ import { CH, KNOBS, SLOT, STRIP_X, TOP, clamp } from './layout.js';
 const font = new URL(['../fonts', 'archivo.woff2'].join('/'), import.meta.url).href; // src/ y assets/ quedan al lado de fonts/
 let eye = null, w = 1, h = 1;
 
-function inWorker(canvas, setup, seen, onlost) {
+function inWorker(canvas, setup, seen, onlost, onstep) {
   return new Promise((done, fail) => {
     const worker = new Worker(new URL('./stage.worker.js', import.meta.url), { type: 'module' });
     const drop = (why) => { worker.terminate(); fail(new Error(why)); };
     worker.onerror = (e) => drop(e.message || 'no abrió el hilo');
     worker.onmessage = ({ data }) => {
       if ('view' in data) seen(data.view);
+      else if (data.step) onstep();
       else if (data.ready) {
         worker.onerror = onlost;
         done((m) => worker.postMessage(m));
@@ -22,8 +23,8 @@ function inWorker(canvas, setup, seen, onlost) {
   });
 }
 
-/** Abre la consola. Devuelve el lienzo en uso y `tell`, que le manda los cambios. `onlost` avisa que dejó de dibujar. */
-export async function openDesk(canvas, names, onview, onlost) {
+/** Abre la consola. Devuelve el lienzo en uso y `tell`, que le manda los cambios. `onlost` avisa que dejó de dibujar; `onstep`, cada parte lista. */
+export async function openDesk(canvas, names, onview, onlost, onstep) {
   const size = () => ({ w: (w = canvas.clientWidth), h: (h = canvas.clientHeight), dpr: devicePixelRatio });
   const seen = (view) => {
     if (!view) { onlost(); return; }
@@ -34,7 +35,7 @@ export async function openDesk(canvas, names, onview, onlost) {
   let tell = null;
   if (canvas.transferControlToOffscreen) {
     try {
-      tell = await inWorker(canvas, setup, seen, onlost);
+      tell = await inWorker(canvas, setup, seen, onlost, onstep);
     } catch (e) {
       if (!document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: true })) throw e; // tampoco podrá la página
       // Un lienzo entregado no se puede recuperar: se sigue con uno nuevo, dibujado desde la página.
@@ -44,7 +45,7 @@ export async function openDesk(canvas, names, onview, onlost) {
       canvas = fresh;
     }
   }
-  tell ??= await (await import('./stage.js')).stage({ ...setup, canvas }, seen);
+  tell ??= await (await import('./stage.js')).stage({ ...setup, canvas }, seen, onstep);
   new ResizeObserver(() => { if (canvas.clientWidth) tell({ size: size() }); }).observe(canvas);
   return { canvas, tell };
 }

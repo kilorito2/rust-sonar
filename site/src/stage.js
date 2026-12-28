@@ -58,13 +58,18 @@ async function letters(url) {
 }
 const onFrame = self.requestAnimationFrame?.bind(self) ?? ((f) => setTimeout(() => f(performance.now()), 16));
 
-/** Arma la consola y devuelve la función que recibe los cambios. `show` recibe la cámara de cada cuadro, o nada si se perdió la placa de video. */
-export async function stage({ canvas, names, font, size }, show) {
+/**
+ * Arma la consola y devuelve la función que recibe los cambios. `show` recibe la cámara de cada cuadro, o nada si se perdió la placa de video.
+ * `step` avisa cada parte terminada, cinco en total: placa de video, luces, modelo, serigrafía y materiales.
+ */
+export async function stage({ canvas, names, font, size }, show, step) {
   const loaded = letters(font).catch((e) => console.info('Sin letra propia:', e.message));
-  const scene = createScene(canvas, names);
+  const scene = createScene(canvas, names, step);
   scene.resize(size);
+  step();
   await loaded;
   await scene.ready();
+  step();
   let state = null, queued = false, moving = false, lost = false;
   const draw = (now) => {
     if (!state || lost) return;
