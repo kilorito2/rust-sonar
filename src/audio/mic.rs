@@ -15,9 +15,10 @@ use super::wasapi::{self, CaptureStream, ComGuard, RenderStream};
 use crate::config::{MicSettings, PriorityList, SAMPLE_RATE, Settings};
 use crate::dsp::compressor::{Compressor, CompressorParams};
 use crate::dsp::biquad::{Biquad, Coeffs};
-use crate::dsp::{SmoothedGain, db_to_lin, eq::Equalizer, gate::NoiseGate, gate::VoiceFloor, limiter::Limiter, peak};
+use crate::dsp::{SmoothedGain, db_to_lin, eq::Equalizer, gate::NoiseGate, gate::VoiceFloor, limiter::Limiter, peak, sanitize};
 use crate::state::{Devices, Shared};
 use crate::virtual_devices as vdev;
+use anyhow::bail;
 use nnnoiseless::DenoiseState;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +27,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::{eCapture, eRender};
 
 const FRAME: usize = DenoiseState::FRAME_SIZE; // 480 muestras = 10 ms a 48 kHz
+/// Un micro abierto entrega audio siempre, aunque sea silencio. Con margen para los Bluetooth, que
+/// tardan un par de segundos en arrancar.
+const STALLED: Duration = Duration::from_secs(5);
 /// Colchón hacia el cable virtual: 20 ms (dos bloques de RNNoise).
 const OUT_LATENCY_FRAMES: usize = FRAME * 2;
 
@@ -117,6 +121,10 @@ fn supervisor(shared: Arc<Shared>) {
         // Vigila cambios de dispositivo / desactivación, y suelta el micro cuando deja de hacer falta.
         let mut unused_since: Option<Instant> = None;
         while !stop.load(Ordering::Relaxed) && !shared.quit.load(Ordering::Relaxed) {
+            // Si uno de los dos hilos muere sin avisar, se rehace la cadena en vez de quedarse mudo.
+            if cap.is_finished() || out.is_finished() {
+                break;
+            }
             let now = shared.settings.read().mic.clone();
             let paused = shared.paused.load(Ordering::Relaxed);
             if paused || !now.enabled || now.output_device != mic.output_device {
@@ -169,6 +177,7 @@ fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, id: &str, name
     let mut to_stream = false;
     let mut scratch = Vec::new();
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 2);
+    let mut last_audio = Instant::now();
 
     while !stop.load(Ordering::Relaxed) {
         let v = shared.version();
@@ -182,7 +191,12 @@ fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, id: &str, name
         stream.read(100, &mut scratch, |samples| {
             shared.meters.mic_in.store(peak(samples));
             pending.extend_from_slice(samples);
+            last_audio = Instant::now();
         })?;
+        // Algunos drivers se quedan mudos al volver de suspensión, sin dar error: se reabre.
+        if last_audio.elapsed() > STALLED {
+            bail!(tr!("el micrófono ha dejado de responder", "the microphone stopped responding"));
+        }
         // RNNoise trabaja en bloques fijos de 480 muestras.
         while pending.len() >= FRAME {
             let mut frame = [0.0f32; FRAME];
@@ -281,6 +295,8 @@ impl MicProcessor {
         for x in frame.iter_mut() {
             *x *= pre;
         }
+        // RNNoise no admite NaN ni infinitos: su FFT los da por imposibles (comportamiento indefinido).
+        sanitize(frame);
 
         if self.cfg.noise_suppression || self.cfg.vad_gate {
             let level = self.cfg.suppression;
@@ -334,6 +350,39 @@ impl MicProcessor {
 mod suppression_tests {
     use super::*;
     use crate::config::Suppression;
+
+    /// Una muestra imposible (fallo del driver) no puede dejar el micro mal: sin limpiarla, la FFT de
+    /// RNNoise entraba en comportamiento indefinido.
+    #[test]
+    fn one_bad_sample_does_not_break_the_mic() {
+        let voice = |bad: Option<f32>| {
+            let mut p = MicProcessor::new();
+            p.configure(&MicSettings { noise_suppression: true, vad_gate: false, gate_enabled: false, ..MicSettings::default() });
+            let (mut phase, mut late) = (0.0f32, Vec::new());
+            for i in 0..600 {
+                let mut frame = [0.0f32; FRAME];
+                for x in frame.iter_mut() {
+                    phase += 0.03;
+                    *x = phase.sin() * 0.3 * (phase * 0.01).sin();
+                }
+                if let (100, Some(bad)) = (i, bad) {
+                    frame[10] = bad;
+                }
+                p.process(&mut frame);
+                assert!(frame.iter().all(|x| x.is_finite()));
+                if i >= 500 {
+                    late.extend_from_slice(&frame);
+                }
+            }
+            peak(&late)
+        };
+        let clean = voice(None);
+        assert!(clean > 0.01, "la señal de prueba no pasa: {clean}");
+        for bad in [f32::NAN, f32::INFINITY, 1e38] {
+            let after = voice(Some(bad));
+            assert!((after / clean - 1.0).abs() < 0.2, "{bad}: pico {after} en vez de {clean}");
+        }
+    }
 
     /// Ruido de prueba: siseo constante a unos −34 dBFS con un clic fuerte (tecla) cada 150 ms.
     fn noise(seconds: f32) -> Vec<f32> {

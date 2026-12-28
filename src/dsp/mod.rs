@@ -53,6 +53,22 @@ pub fn peak(buf: &[f32]) -> f32 {
     buf.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
 
+/// Ninguna señal de verdad pasa de +24 dBFS.
+const MAX_SAMPLE: f32 = 16.0;
+
+/// ¿Hay alguna muestra que no puede ser audio (NaN, infinito o un valor disparatado)?
+pub fn is_sane(buf: &[f32]) -> bool {
+    buf.iter().all(|x| x.abs() <= MAX_SAMPLE)
+}
+
+/// Quita lo que no puede ser audio. Un driver puede entregar una muestra así en un fallo, y basta
+/// una: los filtros la guardan en su memoria y no se van a recuperar solos.
+pub fn sanitize(buf: &mut [f32]) {
+    for x in buf {
+        *x = if x.is_finite() { x.clamp(-MAX_SAMPLE, MAX_SAMPLE) } else { 0.0 };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,5 +84,19 @@ mod tests {
     fn db_conversions_roundtrip() {
         assert!((db_to_lin(-6.0206) - 0.5).abs() < 1e-4);
         assert!((lin_to_db(0.5) + 6.0206).abs() < 1e-3);
+    }
+
+    #[test]
+    fn sanitize_only_touches_impossible_samples() {
+        let good = [0.0, -1.0, 0.25, 1.5, -MAX_SAMPLE];
+        let mut buf = good;
+        assert!(is_sane(&buf));
+        sanitize(&mut buf);
+        assert_eq!(buf, good);
+
+        let mut buf = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e38, -1e38, 0.5];
+        assert!(!is_sane(&buf));
+        sanitize(&mut buf);
+        assert_eq!(buf, [0.0, 0.0, 0.0, MAX_SAMPLE, -MAX_SAMPLE, 0.5]);
     }
 }

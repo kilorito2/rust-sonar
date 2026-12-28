@@ -604,7 +604,7 @@ impl CaptureStream {
     }
 
     /// Espera al siguiente bloque (máx. `timeout_ms`) y entrega cada paquete a `sink`.
-    /// Los paquetes marcados como silencio se entregan como ceros.
+    /// Los paquetes marcados como silencio se entregan como ceros, y las muestras imposibles, limpias.
     pub fn read(&mut self, timeout_ms: u32, scratch: &mut Vec<f32>, mut sink: impl FnMut(&[f32])) -> Result<()> {
         self.event.wait(timeout_ms);
         unsafe {
@@ -622,7 +622,15 @@ impl CaptureStream {
                     scratch.resize(n, 0.0);
                     sink(scratch);
                 } else {
-                    sink(std::slice::from_raw_parts(data as *const f32, n));
+                    let samples = std::slice::from_raw_parts(data as *const f32, n);
+                    if crate::dsp::is_sane(samples) {
+                        sink(samples);
+                    } else {
+                        scratch.clear();
+                        scratch.extend_from_slice(samples);
+                        crate::dsp::sanitize(scratch);
+                        sink(scratch);
+                    }
                 }
                 self.capture.ReleaseBuffer(frames)?;
             }
