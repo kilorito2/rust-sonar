@@ -50,6 +50,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/api/devices/show-hidden", post(show_hidden_devices))
         .route("/api/import", post(import_sonar))
         .route("/api/channels/{ch}/export", get(export_sonar))
+        .route("/api/diagnostics", get(diagnostics))
         .route("/api/quit", post(quit))
         // Sincronización con la ventana (que va en su propio proceso).
         .route("/api/ui/state", get(ui_state))
@@ -187,6 +188,16 @@ async fn patch_ducking(State(sh): State<AppState>, Json(b): Json<DuckingPatch>) 
 
 async fn state(State(sh): State<AppState>) -> Json<Value> {
     Json(full_state(&sh))
+}
+
+/// GET /api/diagnostics: el texto de «Copiar diagnóstico».
+async fn diagnostics(State(sh): State<AppState>) -> Result<String, (StatusCode, String)> {
+    tokio::task::spawn_blocking(move || {
+        let _com = crate::audio::wasapi::ComGuard::init();
+        crate::diagnostics::report(&sh)
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 async fn devices(State(sh): State<AppState>) -> Json<Value> {

@@ -9,6 +9,7 @@ mod i18n;
 mod api;
 mod audio;
 mod config;
+mod diagnostics;
 mod dsp;
 mod hotkeys;
 mod overlay;

@@ -119,6 +119,18 @@ fn mix_layout(client: &IAudioClient) -> Result<(u16, u32)> {
     }
 }
 
+/// Frecuencia a la que trabaja un dispositivo en Windows (no lo pone en marcha).
+pub fn mix_rate(id: &str, flow: EDataFlow) -> Option<u32> {
+    let (dev, _, _) = get_device(Some(id), flow).ok()?;
+    unsafe {
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).ok()?;
+        let p = client.GetMixFormat().ok()?;
+        let rate = (*p).nSamplesPerSec;
+        CoTaskMemFree(Some(p as *const _));
+        Some(rate)
+    }
+}
+
 /// 20 ms expresados en unidades de 100 ns (REFERENCE_TIME).
 const BUFFER_HNS: i64 = 200_000;
 
@@ -538,6 +550,10 @@ pub struct CaptureStream {
     channels: usize,
     /// Posición de altavoz de cada canal (bits de `dwChannelMask`).
     speakers: Vec<u32>,
+    /// Ya ha llegado el primer paquete (Windows lo marca siempre como discontinuo).
+    started: bool,
+    /// Desde la última consulta: cortes que avisa Windows y paquetes con muestras imposibles.
+    faults: (u32, u32),
 }
 
 unsafe impl Send for CaptureStream {}
@@ -590,7 +606,7 @@ impl CaptureStream {
             client.SetEventHandle(event.0)?;
             let capture: IAudioCaptureClient = client.GetService()?;
             client.Start()?;
-            Ok(Self { client, capture, event, channels: speakers.len(), speakers })
+            Ok(Self { client, capture, event, channels: speakers.len(), speakers, started: false, faults: (0, 0) })
         }
     }
 
@@ -601,6 +617,11 @@ impl CaptureStream {
 
     pub fn channels(&self) -> usize {
         self.channels
+    }
+
+    /// Fallos desde la última llamada: (veces que Windows perdió audio, paquetes con muestras imposibles).
+    pub fn take_faults(&mut self) -> (u32, u32) {
+        std::mem::take(&mut self.faults)
     }
 
     /// Espera al siguiente bloque (máx. `timeout_ms`) y entrega cada paquete a `sink`.
@@ -617,6 +638,10 @@ impl CaptureStream {
                 let mut flags = 0u32;
                 self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
                 let n = frames as usize * self.channels;
+                if self.started && flags & (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32) != 0 {
+                    self.faults.0 += 1;
+                }
+                self.started = true;
                 if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
                     scratch.clear();
                     scratch.resize(n, 0.0);
@@ -626,6 +651,7 @@ impl CaptureStream {
                     if crate::dsp::is_sane(samples) {
                         sink(samples);
                     } else {
+                        self.faults.1 += 1;
                         scratch.clear();
                         scratch.extend_from_slice(samples);
                         crate::dsp::sanitize(scratch);

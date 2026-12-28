@@ -68,6 +68,7 @@ and do it all with **~5 MB of RAM** in the background.
 - **Voice-activity gate**, noise gate, EQ, voice compressor, *hear myself* and a **look-ahead limiter** with an adjustable ceiling, so a shout never gets past the level you choose.
 - **Virtual microphone**: Discord, OBS or Teams see the processed mic as a normal input.
 - **On demand**: the mic is only processed while an app is recording, so Windows' *microphone in use* icon stays off otherwise.
+- **Copy diagnostics** (*Settings → General*): if the mic sounds wrong, one click copies your Windows version, device sample rates, mic settings and the gaps detected, ready to paste in an issue. Nothing is sent on its own.
 
 </td>
 <td valign="top">
@@ -270,6 +271,7 @@ The engine listens on `127.0.0.1:7878` (configurable). It's handy for Stream Dec
 ```http
 GET    /api/state                                 full state + meters
 GET    /api/devices | /api/apps
+GET    /api/diagnostics                           plain text for bug reports (mic, sample rates, gaps)
 PATCH  /api/channels/{game|chat|media|aux}        {"volume":0.5,"muted":false}
 PUT    /api/channels/{ch}/eq                      full EqSettings
 POST   /api/channels/{ch}/eq/preset/{name}

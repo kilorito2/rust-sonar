@@ -104,6 +104,7 @@ fn supervisor(shared: Arc<Shared>) {
         let cap = thread::spawn(move || {
             if let Err(e) = capture_chain(&s, &st, &f, &id, &name, &op) {
                 ok.store(false, Ordering::Relaxed);
+                s.mic_health.error(&e);
                 s.status.write().mic = trf!("Error en el micro: {e:#}", "Microphone error: {e:#}");
                 st.store(true, Ordering::Relaxed);
             }
@@ -113,6 +114,7 @@ fn supervisor(shared: Arc<Shared>) {
         let output_dev = mic.output_device.clone();
         let out = thread::spawn(move || {
             if let Err(e) = output_chain(&s, &st, &f, output_dev.as_deref()) {
+                s.mic_health.error(&e);
                 s.status.write().mic = trf!("Error en la salida del micro: {e:#}", "Mic output error: {e:#}");
                 st.store(true, Ordering::Relaxed);
             }
@@ -168,6 +170,7 @@ fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, id: &str, name
     wasapi::boost_thread_priority();
     let mut stream = open_input(id)?;
     opened.store(true, Ordering::Relaxed);
+    shared.mic_health.opened.add(1);
     debug_assert_eq!(stream.channels(), 1);
     *shared.active_mic.write() = Some(id.to_string());
     shared.status.write().mic = trf!("Micro: {name}", "Mic: {name}");
@@ -193,6 +196,9 @@ fn capture_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, id: &str, name
             pending.extend_from_slice(samples);
             last_audio = Instant::now();
         })?;
+        let (lost, invalid) = stream.take_faults();
+        shared.mic_health.lost.add(lost);
+        shared.mic_health.invalid.add(invalid);
         // Algunos drivers se quedan mudos al volver de suspensión, sin dar error: se reabre.
         if last_audio.elapsed() > STALLED {
             bail!(tr!("el micrófono ha dejado de responder", "the microphone stopped responding"));
@@ -228,11 +234,17 @@ fn output_chain(shared: &Shared, stop: &AtomicBool, fifo: &Fifo, device: Option<
         st.mic = format!("{} → {name}", st.mic);
     }
     let mut mono = Vec::new();
+    let mut playing = false;
     while !stop.load(Ordering::Relaxed) {
         stream.write(50, |out| {
             // Mono → estéreo duplicando la muestra en L y R.
             mono.resize(out.len() / 2, 0.0);
-            fifo.pop_into(&mut mono);
+            // Solo cuenta el momento en que se corta, no la precarga ni lo que tarde en volver.
+            let full = fifo.pop_into(&mut mono) == mono.len();
+            if playing && !full {
+                shared.mic_health.gaps.add(1);
+            }
+            playing = full;
             for (frame, &x) in out.chunks_exact_mut(2).zip(&mono) {
                 frame[0] = x;
                 frame[1] = x;

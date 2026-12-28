@@ -130,6 +130,18 @@ pub fn check_update(port: u16) {
     });
 }
 
+/// Lo que ha respondido el motor a «Copiar diagnóstico»: el texto, o None si no ha contestado.
+pub type DiagnosticsSlot = Arc<parking_lot::Mutex<Option<Option<String>>>>;
+
+/// Pide al motor el diagnóstico en otro hilo y despierta a la ventana cuando llega a `slot`.
+pub fn fetch_diagnostics(port: u16, slot: DiagnosticsSlot, ctx: eframe::egui::Context) {
+    std::thread::spawn(move || {
+        let text = Http::new(port).request("GET", "/api/diagnostics", None).ok().and_then(|b| String::from_utf8(b).ok());
+        *slot.lock() = Some(text);
+        ctx.request_repaint();
+    });
+}
+
 /// Pide al motor que se cierre (cuando «cerrar a la bandeja» está desactivado).
 pub fn quit_engine(port: u16) {
     let _ = Http::new(port).request("POST", "/api/quit", None);

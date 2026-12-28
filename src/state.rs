@@ -184,6 +184,8 @@ pub struct Shared {
     pub mic_wake: Arc<Waker>,
     /// El micro hace falta: alguna app graba del micro virtual, la ventana está abierta o «Escucharme».
     pub mic_wanted: AtomicBool,
+    /// Fallos del micro contados, para «Copiar diagnóstico».
+    pub mic_health: crate::diagnostics::MicHealth,
     /// Hasta cuándo (ms desde 1970) la ventana pide el micro activo para ver sus vúmetros.
     pub ui_mic_until: AtomicU64,
     /// Sin nada que mezclar: la salida está soltada y no se procesa audio.
@@ -233,6 +235,7 @@ impl Shared {
             out_wake: Default::default(),
             mic_wake: Default::default(),
             mic_wanted: AtomicBool::new(false),
+            mic_health: crate::diagnostics::MicHealth::new(),
             ui_mic_until: AtomicU64::new(0),
             idle: AtomicBool::new(false),
             mirror: false,
