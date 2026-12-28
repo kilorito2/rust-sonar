@@ -14,7 +14,13 @@
 | La app | `#0a0a0a` | fotos de la app en un monitor y la comparación | — |
 | Instalar | `#ededed` | la parte de atrás: tres cables, tres drivers | elegir drivers los enchufa y suma la descarga |
 
-**Arranque:** los faders suben, los cables se enchufan y la palabra crece con el fader. Dura 1,6 s y no bloquea nada: el texto y la descarga están desde el primer cuadro.
+**Carga:** los cinco canales a pantalla completa, como medidores de LED. Cada uno sube cuando termina de verdad una parte de la consola (placa de video, luces, modelo, serigrafía, materiales); el que está en curso titila. Con todo arriba, el canal de la sección que hay detrás ocupa la pantalla y se vuelve su fondo.
+
+- Se abre a los 3 s aunque la consola no haya llegado, o antes con un clic, una tecla o la rueda. Si el código no llega nunca, lo abre el CSS a los 5 s.
+- No aparece con movimiento reducido, alto contraste, sin JavaScript, sin lugar para la consola ni al cambiar de idioma.
+- El texto está detrás desde el primer cuadro, también para lectores de pantalla.
+
+**Arranque:** mientras se abre la carga, los faders suben, los cables se enchufan y la palabra crece con el fader. Dura 1,6 s y no bloquea nada.
 
 **Tipografía:** Archivo variable. El ancho y el peso son el «volumen» de la palabra.
 

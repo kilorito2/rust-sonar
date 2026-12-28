@@ -30,9 +30,11 @@ const STOPS = {
 };
 const ORDER = Object.keys(STOPS);
 
-export function createScene(canvas, names) {
+/** `step` avisa que terminó una parte de la carga: placa de video, luces y, en `ready`, serigrafía. */
+export function createScene(canvas, names, step = () => {}) {
   // Dibujada por software iría a tirones: ahí falla a propósito y queda la página en columnas.
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
+  step();
   renderer.debug.checkShaderErrors = import.meta.env.DEV; // comprobarlos obliga a esperar a la placa
   renderer.toneMapping = NeutralToneMapping;
   renderer.shadowMap.enabled = true;
@@ -49,6 +51,7 @@ export function createScene(canvas, names) {
     renderer.shadowMap.needsUpdate = true;
   }
   light();
+  step();
 
   const sun = new DirectionalLight('#fff4e6', 2.5);
   sun.position.set(-22, 40, 16);
@@ -532,6 +535,7 @@ export function createScene(canvas, names) {
       drawBack();
       drawPile(0.5); // compila también los materiales de los cubos
       moveCamera({ at: 0, drift: 0, still: true }, 0);
+      step();
       await renderer.compileAsync(scene, camera);
       drawPile(0);
     },
