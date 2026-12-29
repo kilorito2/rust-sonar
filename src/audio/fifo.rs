@@ -6,6 +6,10 @@
 //!
 //! - **Precarga**: tras quedarse vacía no entrega nada hasta acumular `target` frames, así el
 //!   consumidor siempre tiene un colchón contra los retrasos del planificador.
+//! - **Margen**: se arranca y se trabaja un 10 % por encima de `target`. El audio entra y sale en
+//!   bloques de 10 ms, así que con un productor más lento llega un momento en que un bloque cae justo
+//!   después de la lectura en vez de justo antes, y el nivel baja 10 ms de golpe: con dos bloques
+//!   exactos (20 ms) la cola se vaciaría.
 //! - **Remuestreo adaptativo**: si el nivel medio se aleja del objetivo, se lee un pelín más rápido o
 //!   más lento (como mucho ±0,3 %, inaudible) con interpolación cúbica, en vez de tirar o inventar
 //!   bloques enteros.
@@ -25,6 +29,8 @@ pub struct Fifo {
     channels: usize,
     /// Nivel objetivo, en frames.
     target: usize,
+    /// Nivel mínimo de trabajo: el objetivo y su margen. Por debajo ya se corrige.
+    low: usize,
     /// A partir de aquí se recorta hasta `target`.
     max: usize,
 }
@@ -50,6 +56,7 @@ impl Fifo {
             }),
             channels,
             target,
+            low: target + target / 10,
             max: target * 5,
         }
     }
@@ -71,29 +78,36 @@ impl Fifo {
         let frames_out = out.len() / ch;
         let mut guard = self.inner.lock();
         let b = &mut *guard;
-        let avail = b.buf.len() / ch;
+        let mut avail = b.buf.len() / ch;
 
         if !b.primed {
             if avail < self.target {
                 out.fill(0.0);
                 return 0;
             }
+            // El margen se completa con silencio, que es lo que ya estaba sonando: esperar a otro
+            // bloque entero costaría 10 ms de latencia.
+            for _ in 0..self.low.saturating_sub(avail) * ch {
+                b.buf.push_front(0.0);
+            }
             b.primed = true;
             b.pos = 0.0;
+            avail = avail.max(self.low);
             b.avg = avail as f32;
         }
 
         // Nivel medio con constante de tiempo de ~1 s (se llama cada ~10 ms).
         b.avg += (avail as f32 - b.avg) * 0.01;
-        let err = b.avg - self.target as f32;
-        let band = self.target as f32 * 0.5;
-        let in_band = err.abs() <= band;
+        // Por arriba se tolera medio objetivo (solo es latencia); por abajo, nada: esperar a que falte
+        // audio es corregir cuando la cola ya se ha vaciado.
+        let (low, high) = (self.low as f32, self.target as f32 * 1.5);
+        let excess = if b.avg > high { b.avg - high } else { (b.avg - low).min(0.0) };
+        let in_band = excess == 0.0;
         let ratio = if in_band {
             // Dentro de la banda no se corrige; solo se termina de llegar a una posición entera
             // para volver a copiar las muestras tal cual.
             if b.pos > 0.0 { 1.0002 } else { 1.0 }
         } else {
-            let excess = err - band * err.signum();
             1.0 + (excess / (SAMPLE_RATE as f32 * 2.0)).clamp(-MAX_CORRECTION, MAX_CORRECTION)
         };
 
@@ -235,6 +249,45 @@ mod tests {
         assert_eq!(dropouts, 0);
         let level = f.inner.lock().buf.len();
         assert!(level < target * 4, "nivel fuera de control: {level}");
+    }
+
+    /// Cortes en `minutes` minutos con un productor que entrega bloques de 10 ms desviado `ppm`
+    /// partes por millón del consumidor. Cada bloque llega además hasta `jitter` frames tarde.
+    fn dropouts(ppm: f64, phase: f64, jitter: u64, minutes: usize) -> usize {
+        const BLOCK: usize = 480;
+        let f = Fifo::new(1, BLOCK * 2);
+        let mut out = vec![0.0f32; BLOCK];
+        let mut seed = 1u64;
+        let mut late = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 33) % (jitter + 1)) as f64
+        };
+        let period = BLOCK as f64 / (1.0 + ppm / 1e6);
+        let (mut sent, mut next, mut count) = (0u64, phase, 0);
+        for i in 0..minutes * 6000 {
+            while next <= (i * BLOCK) as f64 {
+                f.push(&[0.5; BLOCK]);
+                sent += 1;
+                next = phase + sent as f64 * period + late();
+            }
+            // El primer segundo es de precarga.
+            if f.pop_into(&mut out) < BLOCK && i > 100 {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Issue #19: con el micro más lento que el cable, la cola se vaciaba cada pocos minutos (a los
+    /// 100 s con 100 ppm) porque la corrección empezaba cuando ya no quedaba nada que estirar.
+    #[test]
+    fn slow_and_fast_producers_never_run_dry() {
+        for ppm in [-300.0, -100.0, -50.0, -20.0, 0.0, 20.0, 50.0, 100.0, 300.0] {
+            for phase in [0.0, 120.0, 240.0, 479.0] {
+                assert_eq!(dropouts(ppm, phase, 0, 10), 0, "{ppm} ppm, fase {phase}");
+                assert_eq!(dropouts(ppm, phase, 48, 10), 0, "{ppm} ppm, fase {phase}, con 1 ms de retraso variable");
+            }
+        }
     }
 
     #[test]

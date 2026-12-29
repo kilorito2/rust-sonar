@@ -37,6 +37,17 @@ async fn remote(sh: &Arc<Shared>, method: &str, uri: &str, token: Option<&str>, 
     call(routes::router(sh.clone()), method, uri, token, body).await
 }
 
+/// «Copiar diagnóstico» lleva nombres de dispositivos: solo sale por el listener local.
+#[tokio::test]
+async fn diagnostics_stay_on_this_pc() {
+    let sh = shared();
+    let (code, body) = call(crate::api::router(sh.clone()), "GET", "/api/diagnostics", None, None).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(body.contains("Rust Sonar") && !body.contains(TOKEN) && !body.contains(SECRET_DEVICE), "{body}");
+    let (code, body) = remote(&sh, "GET", "/api/diagnostics", Some(TOKEN), None).await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+}
+
 #[tokio::test]
 async fn without_token_is_401() {
     let sh = shared();

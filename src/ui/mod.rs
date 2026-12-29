@@ -145,6 +145,9 @@ pub struct SonarApp {
     confirm_uninstall: bool,
     /// Resultado de lanzar la desinstalación (ok, mensaje).
     uninstall_msg: Arc<Mutex<Option<(bool, String)>>>,
+    /// Ajustes → «Copiar diagnóstico»: el texto recién llegado del motor, y si se pudo copiar.
+    diagnostics: client::DiagnosticsSlot,
+    diagnostics_copied: Option<bool>,
     /// Ajustes → Control remoto: lo último que dijo el motor (QR, celulares conectados…).
     remote_info: Arc<Mutex<Option<crate::remote::UiInfo>>>,
     /// Hay una petición de `remote_info` en marcha.
@@ -181,6 +184,8 @@ impl SonarApp {
             capture_hint: None,
             confirm_uninstall: false,
             uninstall_msg: Arc::new(Mutex::new(None)),
+            diagnostics: Default::default(),
+            diagnostics_copied: None,
             remote_info: Arc::new(Mutex::new(None)),
             remote_busy: Default::default(),
             remote_fetched: None,

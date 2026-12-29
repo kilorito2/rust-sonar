@@ -28,6 +28,7 @@ inglés**: sigue el idioma de Windows y se puede cambiar en *Ajustes → General
 | Audio espacial | El 5.1/7.1 del dispositivo virtual se coloca alrededor de la cabeza con un modelo de cabeza esférica (Brown y Duda). |
 | Volumen inteligente y refuerzo | Compresor por canal (sube lo flojo, contiene lo fuerte) y hasta ±12 dB. |
 | Micrófono con IA | RNNoise (`nnnoiseless`), puerta por voz, puerta de ruido, EQ, compresor de voz, limitador con anticipación (un grito nunca pasa del nivel que elijas) y escucha propia. Solo se procesa mientras alguna app graba. |
+| Copiar diagnóstico | Si el micro suena mal, *Ajustes → General → Copiar diagnóstico* deja en el portapapeles la versión de Windows, las frecuencias de los dispositivos, los ajustes del micro y los cortes detectados, para pegarlo en un issue. No se envía nada solo. API: `GET /api/diagnostics`. |
 | Modo sin drivers | Los canales sin dispositivo virtual capturan cada app por separado (WASAPI *process loopback*). |
 | Ecualizador paramétrico | Hasta 16 bandas por canal, presets y favoritos, curva de respuesta interactiva. |
 | Configuraciones de Sonar | Importa y exporta los enlaces de compartir de SteelSeries Sonar. |

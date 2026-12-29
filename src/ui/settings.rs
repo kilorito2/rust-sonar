@@ -509,6 +509,8 @@ impl SonarApp {
         );
         ui.add_space(4.0);
         self.update_row(ui, s.api_port);
+        ui.add_space(4.0);
+        self.diagnostics_row(ui, s.api_port);
         ui.add_space(12.0);
         egui::Grid::new("general").num_columns(2).spacing([24.0, 10.0]).show(ui, |ui| {
             ui.label(RichText::new(tr!("Idioma · Language", "Language · Idioma")).color(pal().text_2));
@@ -599,6 +601,32 @@ impl SonarApp {
             if secondary_button(ui, icons::REFRESH, tr!("Buscar ahora", "Check now"), !st.checking).clicked() {
                 super::client::check_update(port);
             }
+        });
+    }
+
+    /// «Copiar diagnóstico»: deja en el portapapeles lo que hace falta para informar de un fallo.
+    fn diagnostics_row(&mut self, ui: &mut Ui, port: u16) {
+        if let Some(answer) = self.diagnostics.lock().take() {
+            self.diagnostics_copied = Some(answer.is_some());
+            if let Some(text) = answer {
+                ui.ctx().copy_text(text);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr!("¿El micro suena mal?", "Mic sounding wrong?")).size(12.5).color(pal().text_2));
+            let button = secondary_button(ui, icons::COPY, tr!("Copiar diagnóstico", "Copy diagnostics"), true).on_hover_text(tr!(
+                "Copia un texto para pegar en GitHub: versión de Windows, nombres y frecuencias de tus dispositivos, ajustes del micro y cortes detectados. No se envía nada solo",
+                "Copies a text to paste on GitHub: Windows version, names and sample rates of your devices, mic settings and gaps detected. Nothing is sent on its own"
+            ));
+            if button.clicked() {
+                self.diagnostics_copied = None;
+                super::client::fetch_diagnostics(port, self.diagnostics.clone(), ui.ctx().clone());
+            }
+            match self.diagnostics_copied {
+                Some(true) => ui.label(RichText::new(tr!("Copiado: pégalo donde informes del fallo", "Copied: paste it where you report the problem")).size(12.5).color(pal().ok)),
+                Some(false) => ui.label(RichText::new(tr!("No se pudo leer: prueba otra vez", "Couldn't read it: try again")).size(12.5).color(pal().warn)),
+                None => return,
+            };
         });
     }
 
@@ -888,4 +916,38 @@ fn api_card(ui: &mut Ui, s: &Settings) {
                 }
             });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Context, OutputCommand, RawInput, Rect, pos2};
+
+    /// La respuesta del motor llega desde otro hilo: se copia una sola vez y se avisa; si no contestó,
+    /// no se pisa el portapapeles.
+    #[test]
+    fn diagnostics_are_copied_once_when_they_arrive() {
+        let ctx = Context::default();
+        // Puerto sin nadie escuchando: no se habla con un motor en marcha.
+        let shared = std::sync::Arc::new(crate::state::Shared::mirror(Settings { api_port: 1, ..Settings::default() }));
+        let mut app = SonarApp::new(&eframe::CreationContext::_new_kittest(ctx.clone()), shared);
+        app.view = super::super::View::Settings;
+        let copied = |app: &mut SonarApp| {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1366.0, 768.0))), ..Default::default() };
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut out = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+            out.textures_delta.clear();
+            out.platform_output.commands.into_iter().filter_map(|c| if let OutputCommand::CopyText(t) = c { Some(t) } else { None }).collect::<Vec<_>>()
+        };
+        assert!(copied(&mut app).is_empty());
+
+        *app.diagnostics.lock() = Some(Some("informe".into()));
+        assert_eq!(copied(&mut app), ["informe"]);
+        assert_eq!(app.diagnostics_copied, Some(true));
+        assert!(copied(&mut app).is_empty(), "no se copia en cada frame");
+
+        *app.diagnostics.lock() = Some(None);
+        assert!(copied(&mut app).is_empty());
+        assert_eq!(app.diagnostics_copied, Some(false));
+    }
 }
