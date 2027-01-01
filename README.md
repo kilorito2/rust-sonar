@@ -67,6 +67,7 @@ and do it all with **~5 MB of RAM** in the background.
 - **AI noise suppression** with RNNoise (pure-Rust `nnnoiseless`), running locally.
 - **Voice-activity gate**, noise gate, EQ, voice compressor, *hear myself* and a **look-ahead limiter** with an adjustable ceiling, so a shout never gets past the level you choose.
 - **Virtual microphone**: Discord, OBS or Teams see the processed mic as a normal input.
+- **No echo on Discord screen shares**: sharing your whole screen doesn't send your friends their own voices back, or your mic twice. The game still goes through.
 - **On demand**: the mic is only processed while an app is recording, so Windows' *microphone in use* icon stays off otherwise.
 - **Copy diagnostics** (*Settings → General*): if the mic sounds wrong, one click copies your Windows version, device sample rates, mic settings and the gaps detected, ready to paste in an issue. Nothing is sent on its own.
 
@@ -381,6 +382,7 @@ src/
 ├── sonar_import.rs      SteelSeries Sonar share-link import/export
 ├── audio/
 │   ├── wasapi.rs        COM/WASAPI wrappers: devices, sessions, capture, render, volume
+│   ├── echo.rs          no echo when sharing the screen on Discord
 │   ├── notify.rs        Windows notifications → wakers (no polling)
 │   ├── engine.rs        routing, on-demand capture, mixer, defaults
 │   ├── routing.rs       per-app output, default devices, rename/hide endpoints

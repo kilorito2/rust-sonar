@@ -491,6 +491,13 @@ impl SonarApp {
             tr!("Gestionar los predeterminados de Windows", "Manage Windows defaults"),
             tr!("Al abrir: Juego como salida y el micro virtual como micrófono. Al salir: vuelven tus auriculares y tu micro", "On start: Game as output and the virtual mic as microphone. On quit: your headphones and mic come back"),
         );
+        ui.add_space(6.0);
+        widgets::toggle_row(
+            ui,
+            &mut s.discord_no_echo,
+            tr!("Sin eco al compartir pantalla en Discord", "No echo when sharing your screen on Discord"),
+            tr!("Tus amigos no se oyen a sí mismos ni oyen tu micro dos veces. Mientras compartes, Rust Sonar silencia a Discord en el mezclador de Windows, solo en tus auriculares y en el cable del micro: tú lo sigues oyendo igual", "Your friends don't hear themselves, or your mic twice. While you share, Rust Sonar mutes Discord in the Windows mixer, only on your headphones and the mic cable: you still hear it as usual"),
+        );
         if s.only_mic_assigned() {
             ui.add_space(6.0);
             widgets::toggle_row(

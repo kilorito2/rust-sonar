@@ -865,6 +865,8 @@ pub struct Settings {
     /// Al arrancar pone Juego como salida predeterminada de Windows (y el micro virtual como
     /// entrada); al cerrar devuelve los predeterminados a los dispositivos reales.
     pub manage_defaults: bool,
+    /// Al compartir pantalla, que Discord no devuelva a la llamada sus voces ni el micro (`audio::echo`).
+    pub discord_no_echo: bool,
     /// La X de la ventana la esconde en la bandeja del sistema en vez de cerrar el programa.
     pub close_to_tray: bool,
     /// Salida silenciosa para el modo sin dispositivos virtuales: una salida real que no escuchas
@@ -983,6 +985,7 @@ impl Default for Settings {
             active_presets: BTreeMap::new(),
             api_port: 7878,
             manage_defaults: true,
+            discord_no_echo: true,
             close_to_tray: true,
             sink_device: None,
             hidden_devices: Vec::new(),
