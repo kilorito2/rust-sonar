@@ -466,6 +466,50 @@ fn parent_map() -> HashMap<u32, u32> {
     map
 }
 
+/// Sesión de una app en un dispositivo concreto: su fila en el mezclador de volumen de Windows.
+pub struct AppSession {
+    /// Distinto en cada sesión, aunque sea la misma app en el mismo dispositivo.
+    pub id: String,
+    control: IAudioSessionControl,
+    volume: ISimpleAudioVolume,
+}
+
+impl AppSession {
+    /// Ya no suena ni captura, y no volverá: la app la soltó o se cerró.
+    pub fn expired(&self) -> bool {
+        unsafe { self.control.GetState().is_ok_and(|s| s == AudioSessionStateExpired) }
+    }
+
+    pub fn muted(&self) -> bool {
+        unsafe { self.volume.GetMute().is_ok_and(|m| m.as_bool()) }
+    }
+
+    /// Windows lo recuerda para la próxima sesión de la app en ese dispositivo. Vale también con la
+    /// sesión caducada y el proceso cerrado (medido).
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        unsafe { Ok(self.volume.SetMute(muted, std::ptr::null())?) }
+    }
+}
+
+/// Sesiones vivas, en un dispositivo de salida, de las apps cuyo nombre acepte `wanted`.
+pub fn app_sessions(device: &str, wanted: impl Fn(&str) -> bool) -> Result<Vec<AppSession>> {
+    let (dev, _, _) = get_device(Some(device), eRender)?;
+    let mut out = Vec::new();
+    unsafe {
+        let list = dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
+        for i in 0..list.GetCount()? {
+            let Ok(control) = list.GetSession(i) else { continue };
+            let (Ok(control2), Ok(volume)) = (control.cast::<IAudioSessionControl2>(), control.cast::<ISimpleAudioVolume>()) else { continue };
+            if !control2.GetProcessId().ok().and_then(process_name).is_some_and(|n| wanted(&n)) {
+                continue;
+            }
+            let id = control2.GetSessionInstanceIdentifier().map(|p| pwstr_to_string_and_free(p)).unwrap_or_default();
+            out.push(AppSession { id, control, volume });
+        }
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Activación de "process loopback" (captura por aplicación)
 // ---------------------------------------------------------------------------------------------
@@ -500,15 +544,14 @@ struct BlobPropVariant {
 const VT_BLOB: u16 = 65;
 const _: () = assert!(std::mem::size_of::<BlobPropVariant>() == std::mem::size_of::<PROPVARIANT>());
 
-fn activate_process_loopback(pid: u32) -> Result<IAudioClient> {
+fn activate_process_loopback(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<IAudioClient> {
     unsafe {
         let params = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                 ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                     TargetProcessId: pid,
-                    // Incluye procesos hijos (navegadores y Discord reproducen desde subprocesos).
-                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                    ProcessLoopbackMode: mode,
                 },
             },
         };
@@ -561,7 +604,18 @@ unsafe impl Send for CaptureStream {}
 impl CaptureStream {
     /// Captura todo lo que reproduce el proceso `pid` (y sus hijos), en estéreo.
     pub fn process_loopback(pid: u32) -> Result<Self> {
-        let client = activate_process_loopback(pid)?;
+        // Incluye procesos hijos (navegadores y Discord reproducen desde subprocesos).
+        Self::process_loopback_in(pid, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)
+    }
+
+    /// Todo lo que suena menos ese proceso y sus hijos: lo que captura Discord al compartir pantalla.
+    #[cfg(test)]
+    pub fn everything_but(pid: u32) -> Result<Self> {
+        Self::process_loopback_in(pid, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)
+    }
+
+    fn process_loopback_in(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<Self> {
+        let client = activate_process_loopback(pid, mode)?;
         let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
         Self::init(client, flags, 2)
     }

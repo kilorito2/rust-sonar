@@ -47,7 +47,7 @@ and do it all with **~5 MB of RAM** in the background.
 - **Native volume integration**: each channel *is* a Windows device, so keyboard volume keys and the Windows mixer move the fader, and vice versa.
 - **Automatic app sorting** (Discord → Chat, Spotify → Media…), remembered by executable name.
 - **Streamer mode**: a second mix for your audience. Every channel and the mic get two faders — *personal* (your headphones) and *stream* — and the stream mix goes out through its own device for OBS to capture. Muting a channel for yourself doesn't take it off the stream, and vice versa.
-- **Device priority**: put your outputs and mics in order. The first connected one is used; unplug it and the next one takes over, plug it back in and it returns. Each channel can also have its own output list (music on the speakers, the game on your headphones): pick it right in the mixer strips, linked (change one, change all) or split.
+- **Device priority**: put your outputs and mics in order. The first connected one is used; unplug it and the next one takes over, plug it back in and it returns. With nothing set up it does the same with any real device that's connected, and headphones or mics that aren't on the list are used as soon as you plug them in (controllers, monitors and webcams don't count). Each channel can also have its own output list (music on the speakers, the game on your headphones): pick it right in the mixer strips, linked (change one, change all) or split.
 
 </td>
 <td width="50%" valign="top">
@@ -67,6 +67,7 @@ and do it all with **~5 MB of RAM** in the background.
 - **AI noise suppression** with RNNoise (pure-Rust `nnnoiseless`), running locally.
 - **Voice-activity gate**, noise gate, EQ, voice compressor, *hear myself* and a **look-ahead limiter** with an adjustable ceiling, so a shout never gets past the level you choose.
 - **Virtual microphone**: Discord, OBS or Teams see the processed mic as a normal input.
+- **No echo on Discord screen shares**: sharing your whole screen doesn't send your friends their own voices back, or your mic twice. The game still goes through.
 - **On demand**: the mic is only processed while an app is recording, so Windows' *microphone in use* icon stays off otherwise.
 - **Copy diagnostics** (*Settings → General*): if the mic sounds wrong, one click copies your Windows version, device sample rates, mic settings and the gaps detected, ready to paste in an issue. Nothing is sent on its own.
 
@@ -381,6 +382,7 @@ src/
 ├── sonar_import.rs      SteelSeries Sonar share-link import/export
 ├── audio/
 │   ├── wasapi.rs        COM/WASAPI wrappers: devices, sessions, capture, render, volume
+│   ├── echo.rs          no echo when sharing the screen on Discord
 │   ├── notify.rs        Windows notifications → wakers (no polling)
 │   ├── engine.rs        routing, on-demand capture, mixer, defaults
 │   ├── routing.rs       per-app output, default devices, rename/hide endpoints

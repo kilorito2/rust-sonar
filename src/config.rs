@@ -1,5 +1,6 @@
 //! Configuración persistente (se guarda como JSON en %APPDATA%\RustSonar\config.json).
 
+use crate::state::DeviceInfo;
 use crate::ui::palette::Theme;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -841,6 +842,13 @@ pub struct Settings {
     /// Último nombre visto de cada dispositivo de las listas (id -> nombre): para enseñarlo cuando no
     /// está conectado y para reconocerlo si vuelve por otro puerto USB, que le cambia el ID.
     pub device_names: BTreeMap<String, String>,
+    /// Cambiar solo: a otro dispositivo real si no queda ninguno de los elegidos, y de vuelta al
+    /// reconectarlo aunque entretanto se eligiera otro a mano.
+    pub auto_switch: bool,
+    /// Lo que se conecta y no está en la lista pasa a ser el preferido (`priority::is_incidental` no).
+    pub use_new_devices: bool,
+    /// Nombres de los dispositivos reales conectados la última vez que se miró (None = nunca).
+    pub connected_devices: Option<BTreeSet<String>>,
     /// Cada canal elige su salida por su cuenta. Apagado, todos van por la general (`outputs_linked`).
     pub outputs_split: bool,
     /// Salidas que tenía cada canal al unirlas, para devolvérselas al separarlas.
@@ -865,6 +873,8 @@ pub struct Settings {
     /// Al arrancar pone Juego como salida predeterminada de Windows (y el micro virtual como
     /// entrada); al cerrar devuelve los predeterminados a los dispositivos reales.
     pub manage_defaults: bool,
+    /// Al compartir pantalla, que Discord no devuelva a la llamada sus voces ni el micro (`audio::echo`).
+    pub discord_no_echo: bool,
     /// La X de la ventana la esconde en la bandeja del sistema en vez de cerrar el programa.
     pub close_to_tray: bool,
     /// Salida silenciosa para el modo sin dispositivos virtuales: una salida real que no escuchas
@@ -968,6 +978,9 @@ impl Default for Settings {
             output_device: None,
             output_fallbacks: Vec::new(),
             device_names: BTreeMap::new(),
+            auto_switch: true,
+            use_new_devices: true,
+            connected_devices: None,
             outputs_split: false,
             split_memory: Default::default(),
             master_volume: 1.0,
@@ -983,6 +996,7 @@ impl Default for Settings {
             active_presets: BTreeMap::new(),
             api_port: 7878,
             manage_defaults: true,
+            discord_no_echo: true,
             close_to_tray: true,
             sink_device: None,
             hidden_devices: Vec::new(),
@@ -1158,6 +1172,62 @@ impl Settings {
         self.set_priority(list, l);
     }
 
+    /// Elegir en un desplegable sabiendo qué hay conectado (`devices`). Si el preferido está
+    /// desenchufado, lo elegido hace de reserva: al volver a conectarlo se regresa a él.
+    pub fn choose(&mut self, list: PriorityList, id: Option<String>, devices: &[DeviceInfo]) {
+        let mut l = self.priority(list);
+        let order: Vec<String> = l.iter().flatten().cloned().collect();
+        let gone = |x: &&Option<String>| x.as_ref().is_some_and(|x| crate::priority::find(x, devices, &order, &self.device_names).is_none());
+        let missing = l.iter().take_while(gone).count();
+        if !self.auto_switch || missing == 0 || id.is_none() {
+            return self.prefer(list, id);
+        }
+        l.retain(|x| *x != id);
+        l.insert(missing, id);
+        self.set_priority(list, l);
+    }
+
+    /// Dispositivos reales conectados, con su lista: los virtuales no cuentan nunca.
+    fn real_devices<'a>(&self, devices: &'a crate::state::Devices) -> Vec<(PriorityList, &'a DeviceInfo)> {
+        let ours = self.virtual_device_ids();
+        let outputs = devices.outputs.iter().map(|d| (PriorityList::Output, d));
+        outputs
+            .chain(devices.inputs.iter().map(|d| (PriorityList::Mic, d)))
+            .filter(|(_, d)| !ours.contains(&d.id) && !crate::virtual_devices::is_virtual_cable(&d.name))
+            .collect()
+    }
+
+    fn connected_names(&self, devices: &crate::state::Devices) -> BTreeSet<String> {
+        self.real_devices(devices).iter().map(|(_, d)| crate::priority::base_name(&d.name)).collect()
+    }
+
+    /// ¿Se ha conectado o desconectado algo real desde la última vez que se miró?
+    pub fn connections_moved(&self, devices: &crate::state::Devices) -> bool {
+        self.connected_devices.as_ref() != Some(&self.connected_names(devices))
+    }
+
+    /// Apunta lo conectado y pone el primero lo que se acaba de conectar, si el usuario lo quiere. Lo
+    /// que ya está en la lista conserva el puesto que tenga: ese orden lo ha decidido él.
+    pub fn note_connections(&mut self, devices: &crate::state::Devices) {
+        let now = self.connected_names(devices);
+        let Some(before) = self.connected_devices.replace(now) else { return };
+        if !self.use_new_devices {
+            return;
+        }
+        for (list, d) in self.real_devices(devices) {
+            if before.contains(&crate::priority::base_name(&d.name)) || crate::priority::is_incidental(&d.name) {
+                continue;
+            }
+            let mut l = self.priority(list);
+            let order: Vec<String> = l.iter().flatten().cloned().collect();
+            let listed = order.iter().any(|id| crate::priority::find(id, std::slice::from_ref(d), &order, &self.device_names).is_some());
+            if !listed {
+                l.insert(0, Some(d.id.clone()));
+                self.set_priority(list, l);
+            }
+        }
+    }
+
     /// ¿Van todos los canales juntos por la salida general? Uno con salida propia ya los separa, se
     /// haya puesto desde donde se haya puesto (su pestaña, la API o una versión anterior).
     pub fn outputs_linked(&self) -> bool {
@@ -1181,15 +1251,15 @@ impl Settings {
 
     /// Elegir la salida desde la tira de un canal: unidas, cambia la de todos; separadas, solo la suya
     /// (None = la general).
-    pub fn choose_channel_output(&mut self, ch: Channel, id: Option<String>) {
+    pub fn choose_channel_output(&mut self, ch: Channel, id: Option<String>, devices: &[DeviceInfo]) {
         if self.outputs_linked() {
-            self.prefer(PriorityList::Output, id);
+            self.choose(PriorityList::Output, id, devices);
             return;
         }
         // Al quitar la última salida propia no deben volver a unirse solas.
         self.outputs_split = true;
         match id {
-            Some(id) => self.prefer(PriorityList::Channel(ch), Some(id)),
+            Some(id) => self.choose(PriorityList::Channel(ch), Some(id), devices),
             None => self.set_priority(PriorityList::Channel(ch), Vec::new()),
         }
     }
@@ -1200,7 +1270,9 @@ impl Settings {
         let auto = l.first().is_some_and(Option::is_none);
         let order: Vec<String> = l.into_iter().flatten().collect();
         let names = order.iter().filter_map(|id| Some((id.clone(), self.device_names.get(id)?.clone()))).collect();
-        crate::priority::Wish { auto, order, forbidden, names }
+        // Un canal sin su salida ya tiene a dónde ir: la general.
+        let spare = self.auto_switch && !matches!(list, PriorityList::Channel(_));
+        crate::priority::Wish { auto, spare, order, forbidden, names }
     }
 
     /// `device_names` al día: nombres actuales de lo conectado, los recordados del resto y nada que ya
@@ -1603,16 +1675,95 @@ mod tests {
     }
 
     #[test]
+    fn choosing_another_while_yours_is_unplugged_does_not_lose_it() {
+        let l = |v: &[&str]| v.iter().map(|s| (!s.is_empty()).then(|| s.to_string())).collect::<Vec<_>>();
+        let devs = |v: &[&str]| v.iter().map(|id| DeviceInfo { id: id.to_string(), name: format!("Altavoces ({id})") }).collect::<Vec<_>>();
+        for list in PriorityList::ALL {
+            let after = |order: &[&str], connected: &[&str], id: &str, auto: bool| {
+                let mut s = Settings { auto_switch: auto, ..Default::default() };
+                s.set_priority(list, l(order));
+                s.choose(list, Some(id.into()), &devs(connected));
+                s.priority(list)
+            };
+            assert_eq!(after(&["hs"], &["spk"], "spk", true), l(&["hs", "spk"]), "{list:?}: al volver, hs");
+            assert_eq!(after(&["hs", "spk"], &["spk", "mon"], "mon", true), l(&["hs", "mon", "spk"]));
+            assert_eq!(after(&["hs", "mon", "spk"], &["spk", "mon"], "spk", true), l(&["hs", "spk", "mon"]));
+            assert_eq!(after(&["hs", "spk"], &["hs", "spk"], "spk", true), l(&["spk", "hs"]), "con hs conectado, cambia de verdad");
+            assert_eq!(after(&["hs"], &["hs", "spk"], "spk", true), l(&["spk"]));
+            assert_eq!(after(&["hs"], &["spk"], "spk", false), l(&["spk"]), "apagado, como siempre");
+        }
+        let mut s = Settings { output_device: Some("hs".into()), ..Default::default() };
+        s.choose(PriorityList::Output, None, &devs(&["spk"]));
+        assert_eq!(s.priority(PriorityList::Output), l(&[""]), "«Predeterminado de Windows» se respeta");
+    }
+
+    #[test]
+    fn only_outputs_and_mics_fall_back_to_any_device() {
+        let mut s = Settings::default();
+        for list in PriorityList::ALL {
+            assert_eq!(s.wish(list, vec![]).spare, !matches!(list, PriorityList::Channel(_)), "{list:?}");
+        }
+        s.auto_switch = false;
+        assert!(!s.wish(PriorityList::Output, vec![]).spare);
+        let old: Settings = serde_json::from_str(r#"{"output_device":"hs"}"#).unwrap();
+        assert!(old.auto_switch && old.use_new_devices);
+    }
+
+    #[test]
+    fn plugging_something_in_makes_it_the_preferred_one() {
+        use crate::state::Devices;
+        let dev = |id: &str, name: &str| DeviceInfo { id: id.into(), name: name.into() };
+        let game = dev("game", "Rust Sonar - Juego (VB-Audio Hi-Fi Cable)");
+        let (spk, hs) = (dev("spk", "Altavoces (Realtek)"), dev("hs", "Altavoces (VSG Singularity)"));
+        let (web, yeti) = (dev("web", "Micrófono (C920)"), dev("yeti", "Micrófono (Blue Yeti)"));
+        let before = Devices { outputs: vec![spk.clone(), game.clone()], inputs: vec![web.clone()] };
+        let after = Devices { outputs: vec![spk.clone(), game, hs.clone()], inputs: vec![web, yeti] };
+        let order = |s: &Settings, l| s.priority(l).into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>();
+        let start = |first: Option<&str>, wanted: bool| {
+            let mut s = Settings { output_device: first.map(String::from), use_new_devices: wanted, ..Default::default() };
+            s.mic.input_device = Some("web".into());
+            s.note_connections(&before);
+            assert!(!s.connections_moved(&before), "el virtual no cuenta");
+            assert_eq!(order(&s, PriorityList::Output), [first.unwrap_or_default()], "al abrir por primera vez no cambia nada");
+            assert!(s.connections_moved(&after));
+            s.note_connections(&after);
+            s
+        };
+        assert_eq!(order(&start(Some("spk"), false), PriorityList::Output), ["spk"], "apagado, nada");
+        assert_eq!(order(&start(None, true), PriorityList::Output), ["hs"], "también desde «Automático»");
+        let mut s = start(Some("spk"), true);
+        assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+        assert_eq!(order(&s, PriorityList::Mic), ["yeti", "web"]);
+
+        // Un mando y un monitor no se quedan con el sonido.
+        let extra = Devices { outputs: vec![spk.clone(), hs, dev("pad", "Altavoces (Wireless Controller)"), dev("tv", "LG (NVIDIA High Definition Audio)")], inputs: vec![] };
+        s.note_connections(&extra);
+        assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+
+        // Cada vez que se conecta, no solo la primera; tampoco se queda fuera por haber estado antes.
+        s.set_priority(PriorityList::Output, vec![Some("spk".into())]);
+        s.note_connections(&before);
+        s.note_connections(&after);
+        assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+        // Si se ha puesto por debajo a propósito, ahí se queda, también por otro puerto USB.
+        s.set_priority(PriorityList::Output, vec![Some("spk".into()), Some("hs".into())]);
+        s.device_names.insert("hs".into(), "Altavoces (VSG Singularity)".into());
+        s.note_connections(&before);
+        s.note_connections(&Devices { outputs: vec![spk, dev("hs2", "Altavoces (2- VSG Singularity)")], inputs: vec![] });
+        assert_eq!(order(&s, PriorityList::Output), ["spk", "hs"]);
+    }
+
+    #[test]
     fn linked_outputs_move_together_and_split_ones_do_not() {
         let mut s = Settings::default();
         assert!(s.outputs_linked(), "de fábrica, juntas");
-        s.choose_channel_output(Channel::Chat, Some("a".into()));
+        s.choose_channel_output(Channel::Chat, Some("a".into()), &[]);
         assert_eq!(s.output_device.as_deref(), Some("a"));
         assert!(s.channels.iter().all(|c| c.outputs.is_empty()));
 
         s.link_outputs(false);
         assert!(!s.outputs_linked(), "separadas aunque aún vayan todas a la misma");
-        s.choose_channel_output(Channel::Media, Some("b".into()));
+        s.choose_channel_output(Channel::Media, Some("b".into()), &[]);
         assert_eq!(s.output_device.as_deref(), Some("a"), "las demás no se mueven");
         assert_eq!(s.channel(Channel::Media).outputs, ["b"]);
 
@@ -1627,14 +1778,14 @@ mod tests {
         assert_eq!(s.channel(Channel::Media).outputs, ["b"]);
 
         // Devolver la última a la general no las une.
-        s.choose_channel_output(Channel::Media, None);
+        s.choose_channel_output(Channel::Media, None, &[]);
         assert!(s.channel(Channel::Media).outputs.is_empty() && !s.outputs_linked());
 
         // Configuración de la 0.5.0 con un canal por su cuenta: aparece separada y no pierde nada.
         let old = r#"{"channels":[{},{},{"outputs":["b"]},{}]}"#;
         let mut s: Settings = serde_json::from_str(old).unwrap();
         assert!(!s.outputs_linked());
-        s.choose_channel_output(Channel::Media, None);
+        s.choose_channel_output(Channel::Media, None, &[]);
         assert!(!s.outputs_linked());
     }
 

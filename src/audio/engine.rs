@@ -24,15 +24,16 @@
 //! Un canal con salida propia funciona igual: su bus va por una cola (`Shared::channel_out`) a su
 //! `channel_loop`. Qué dispositivo le toca a cada salida lo decide `priority`.
 
+use super::echo::{self, EchoGuard};
 use super::fifo::Fifo;
 use super::notify;
 use super::routing;
-use super::wasapi::{self, CaptureStream, ComGuard, EndpointVolume, RenderStream};
+use super::wasapi::{self, CaptureStream, ComGuard, EndpointVolume, RenderStream, SessionProcess};
 use crate::config::{Channel, PriorityList, SAMPLE_RATE, Settings};
 use crate::dsp::compressor::{Compressor, CompressorParams};
 use crate::dsp::surround::Surround;
 use crate::dsp::{SmoothedGain, db_to_lin, ducker::Ducker, eq::Equalizer, peak, soft_clip};
-use crate::priority::{self, Cooling, Wish};
+use crate::priority::{self, Cooling, Home, Wish};
 use crate::state::{AppInfo, DeviceInfo, Devices, Shared};
 use crate::virtual_devices as vdev;
 use parking_lot::{Mutex, RwLock};
@@ -223,6 +224,27 @@ fn list_all_devices() -> Devices {
     }
 }
 
+/// Por dónde pasa nuestro audio, para que Discord no lo devuelva a la llamada al compartir pantalla.
+/// `playing_on`: las salidas reales en uso.
+fn echo_scene(s: &Settings, channel_device: &[Option<String>], playing_on: impl Iterator<Item = String>, procs: &[SessionProcess]) -> echo::Scene {
+    if !s.discord_no_echo {
+        return echo::Scene::default();
+    }
+    // Una app de un canal sin dispositivo que suena directamente en los auriculares solo le llega a
+    // Discord desde ahí: silenciarlo quitaría el eco, pero también el juego.
+    let only_there = |out: &String| {
+        procs.iter().any(|p| {
+            !echo::is_discord(&p.name) && !s.is_ignored(&p.name) && channel_device[s.route_for(&p.name).index()].is_none() && p.devices.contains(out)
+        })
+    };
+    let stream = s.streamer.device.clone().filter(|_| s.stream_active());
+    echo::Scene {
+        inputs: channel_device.iter().flatten().chain(&s.sink_device).cloned().collect(),
+        outputs: playing_on.chain(stream).filter(|out| !only_there(out)).collect(),
+        mic: s.mic.output_device.clone().filter(|_| s.mic.enabled),
+    }
+}
+
 fn session_manager(shared: Arc<Shared>, sources: SourceList) {
     let _com = ComGuard::init();
     // Avisos de Windows: el hilo duerme hasta que pasa algo (o como mucho unos segundos).
@@ -248,6 +270,9 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
     let mut managing = false;
     // (inicio de la ventana de un minuto, predeterminados corregidos en ella).
     let mut corrections = (Instant::now(), 0u32);
+    let mut echo_guard = EchoGuard::new(Some(Settings::path().with_file_name("discord-silenciado.txt")));
+    // Salidas en las que Discord abriría una sesión al compartir pantalla, mientras está sonando.
+    let mut echo_watched: Vec<String> = Vec::new();
 
     while !shared.quit.load(Ordering::Relaxed) {
         let woke = waker.wait(timeout);
@@ -273,6 +298,9 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         let devices = shared.devices.read().clone();
         if settings.known_names(&devices) != settings.device_names {
             shared.update(|s| s.device_names = s.known_names(&devices));
+        }
+        if settings.connections_moved(&devices) {
+            shared.update(|s| s.note_connections(&devices));
         }
         // Un dispositivo configurado que ya no existe (driver desinstalado, programa que lo creaba
         // cerrado…) cuenta como "sin dispositivo": el canal pasa a capturar cada app por separado.
@@ -326,6 +354,8 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
             sources.write().clear();
             shared.apps.write().clear();
             watchers.clear();
+            echo_guard.release();
+            echo_watched.clear();
             shared.mic_wanted.store(false, Ordering::Relaxed);
             shared.out_wake.wake();
             timeout = Duration::from_secs(1);
@@ -361,6 +391,7 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         if let Some(id) = &mic_input {
             watched.push((id.clone(), eCapture));
         }
+        watched.extend(echo_watched.iter().map(|id| (id.clone(), eRender)));
         watchers.retain(|id, _| watched.iter().any(|(w, _)| w == id));
         for (id, flow) in &watched {
             if !watchers.contains_key(id) {
@@ -413,6 +444,16 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         if woke || last_scan.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(3)) {
         last_scan = Some(now);
         let mut procs = wasapi::list_session_processes().unwrap_or_default();
+
+        let playing_on: Vec<String> = shared.active_output.read().iter().chain(shared.channel_output.read().iter().flatten()).cloned().collect();
+        let scene = echo_scene(&settings, &channel_device, playing_on.into_iter(), &procs);
+        echo_guard.update(&procs, &scene);
+        let in_call = procs.iter().any(|p| echo::is_discord(&p.name) && !p.devices.is_empty());
+        echo_watched = if in_call { scene.outputs.into_iter().chain(scene.mic).collect() } else { Vec::new() };
+        for p in procs.iter_mut().filter(|p| echo::is_discord(&p.name)) {
+            p.devices.retain(|d| !echo_guard.mutes(d)); // ahí captura, no suena
+        }
+
         procs.retain(|p| !settings.is_ignored(&p.name));
 
         // La primera vez que vemos una app adivinamos su canal y lo guardamos.
@@ -590,6 +631,7 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
     if managing && !shared.paused.load(Ordering::Relaxed) {
         restore_defaults(&shared, &settings, &list_all_devices());
     }
+    echo_guard.finish();
     shared.cleanup_done.store(true, Ordering::Release);
 }
 
@@ -1019,6 +1061,7 @@ pub(super) struct Picker {
     wish: Option<Wish>,
     target: Option<DeviceInfo>,
     cooling: Cooling,
+    home: Home,
     settings_seen: u64,
     devices_seen: u64,
     /// La lista de `Shared` puede ir por detrás de lo que acaba de pasar: se le pregunta a Windows.
@@ -1027,7 +1070,7 @@ pub(super) struct Picker {
 
 impl Picker {
     pub(super) fn new(flow: EDataFlow, list: PriorityList) -> Self {
-        Self { flow, list, wish: None, target: None, cooling: Cooling::default(), settings_seen: 0, devices_seen: 0, fresh: true }
+        Self { flow, list, wish: None, target: None, cooling: Cooling::default(), home: Home::default(), settings_seen: 0, devices_seen: 0, fresh: true }
     }
 
     pub(super) fn target(&self) -> Option<&DeviceInfo> {
@@ -1073,9 +1116,8 @@ impl Picker {
         }
         // Uno que se desenchufa deja de estar castigado: al volver se usa enseguida.
         self.cooling.keep_connected(&now);
-        let default = if wish.auto { wasapi::default_device_id(self.flow, eConsole) } else { None };
-        let current = self.target.as_ref().map(|d| d.id.as_str());
-        self.target = priority::pick(&wish, &now, default.as_deref(), current, &self.cooling);
+        let default = if wish.auto || wish.spare { wasapi::default_device_id(self.flow, eConsole) } else { None };
+        self.target = self.home.pick(&wish, &now, default.as_deref(), self.target.as_ref(), &self.cooling);
         self.wish = Some(wish);
         (self.devices_seen, self.fresh) = (dv, false);
     }
@@ -1396,6 +1438,72 @@ mod tests {
             mixer.render(&mut out, &shared, &sources);
         }
         (shared.meters.channels.each_ref().map(|m| m.load()), shared.meters.stream_channels.each_ref().map(|m| m.load()))
+    }
+
+    /// Desenchufar y volver a enchufar, tal como lo vive el motor: avisa `devices_version` y el
+    /// `Picker` decide. Con dispositivos inventados: el predeterminado real del equipo no está entre ellos.
+    #[test]
+    fn picker_leaves_an_unplugged_device_and_comes_back() {
+        let dev = |id: &str, name: &str| DeviceInfo { id: id.into(), name: name.into() };
+        for (flow, list) in [(eRender, PriorityList::Output), (eCapture, PriorityList::Mic)] {
+            let all = [dev("hs", "Auriculares (Arctis 7)"), dev("a", "Uno (Realtek)"), dev("b", "Otro (LG)")];
+            // (preferido, elegido a mano mientras falta, cambio automático, por dónde va al faltar)
+            for (first, by_hand, auto, meanwhile) in [
+                (Some("hs"), None, true, Some("a")),
+                (Some("hs"), Some("b"), true, Some("b")),
+                (None, None, true, Some("a")),
+                (None, None, false, Some("a")),
+                (Some("hs"), None, false, None),
+            ] {
+                let mut s = Settings { auto_switch: auto, ..Default::default() };
+                s.set_priority(list, vec![first.map(String::from)]);
+                let shared = Shared::new(s);
+                let mut picker = Picker::new(flow, list);
+                picker.fresh = false;
+                let mut plug = |devices: &[DeviceInfo], choose: Option<&str>| {
+                    *shared.devices.write() = Devices { outputs: devices.to_vec(), inputs: devices.to_vec() };
+                    shared.devices_version.fetch_add(1, Ordering::Release);
+                    picker.update(&shared, |_, _| Vec::new());
+                    if let Some(id) = choose {
+                        shared.update(|s| s.choose(list, Some(id.into()), devices));
+                        picker.update(&shared, |_, _| Vec::new());
+                    }
+                    picker.target().map(|d| d.id.clone())
+                };
+                let case = format!("{} {first:?} {by_hand:?} {auto}", list.key());
+                assert_eq!(plug(&all, None).as_deref(), Some("hs"), "{case}");
+                assert_eq!(plug(&all[1..], by_hand).as_deref(), meanwhile, "{case}: desenchufado");
+                assert_eq!(plug(&all, None).as_deref(), Some("hs"), "{case}: de vuelta");
+            }
+        }
+    }
+
+    #[test]
+    fn discord_echo_scene_follows_where_the_mix_plays() {
+        let app = |name: &str, device: &str| SessionProcess { pid: 1, name: name.into(), peak: 0.0, devices: vec![device.into()], nested: false };
+        let scene = |s: &Settings, procs: &[SessionProcess]| {
+            let devices: Vec<_> = s.channels.iter().map(|c| c.device.clone()).collect();
+            echo_scene(s, &devices, ["cascos".to_string()].into_iter(), procs)
+        };
+        let mut s = Settings::default();
+        s.channel_mut(Channel::Chat).device = Some("chat".into());
+        s.mic.output_device = Some("cable".into());
+        s.mic.enabled = true;
+        s.streamer.device = Some("directo".into());
+        let found = scene(&s, &[app("discord", "cascos")]);
+        assert_eq!((found.inputs, found.outputs, found.mic), (vec!["chat".into()], vec!["cascos".into()], Some("cable".into())));
+
+        // Juego sin dispositivo: el juego solo se oye en los auriculares, así que ahí no se silencia.
+        assert!(scene(&s, &[app("juego", "cascos")]).outputs.is_empty());
+        s.channel_mut(Channel::Game).device = Some("juego".into());
+        assert_eq!(scene(&s, &[app("juego", "cascos")]).outputs, ["cascos"]);
+
+        s.streamer.enabled = true;
+        s.mic.enabled = false;
+        let found = scene(&s, &[]);
+        assert_eq!((found.outputs, found.mic), (vec!["cascos".into(), "directo".into()], None));
+        s.discord_no_echo = false;
+        assert_eq!(scene(&s, &[]), echo::Scene::default());
     }
 
     #[test]

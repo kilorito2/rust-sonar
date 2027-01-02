@@ -374,6 +374,45 @@ fn priority_list_can_be_edited_with_the_mouse() {
     }
 }
 
+/// Con los auriculares desenchufados, elegir otra salida arriba no los olvida: al volver, se regresa.
+#[test]
+fn picking_a_spare_output_keeps_the_unplugged_one_first() {
+    use crate::config::PriorityList;
+    let mut h = Harness::new(vec2(1366.0, 768.0), |_| {});
+    plug_devices(&h.app.shared);
+    h.app.shared.update(|s| s.output_fallbacks.clear());
+    let ids = |h: &Harness| h.app.shared.snapshot().priority(PriorityList::Output).into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>();
+    let open = |h: &mut Harness| {
+        let texts = h.settle();
+        let combo = texts.iter().find(|(t, p)| t.starts_with(icons::HEADPHONES) && p.y < TOPBAR_H).expect("desplegable de salida").1;
+        h.click(combo);
+        h.settle()
+    };
+    let option = |texts: &[(String, Pos2)], name: &str| texts.iter().rev().find(|(t, _)| t.starts_with(name)).expect("en el desplegable").1;
+    // La que ya suena de reserva no cambia nada.
+    let p = option(&open(&mut h), "LG ULTRAGEAR");
+    h.click(p);
+    assert_eq!(ids(&h), ["hs"]);
+    let p = option(&open(&mut h), "Altavoces (Realtek");
+    h.click(p);
+    assert_eq!(ids(&h), ["hs", "spk"]);
+}
+
+/// Sin nada elegido se ve el dispositivo que suena, nunca «Predeterminado de Windows».
+#[test]
+fn the_output_shown_is_always_a_real_device() {
+    let mut h = Harness::new(vec2(1366.0, 768.0), |_| {});
+    plug_devices(&h.app.shared);
+    h.app.shared.update(|s| (s.output_device, s.output_fallbacks) = (None, vec![]));
+    let texts = h.settle();
+    let (shown, at) = texts.iter().find(|(t, p)| t.starts_with(icons::HEADPHONES) && p.y < TOPBAR_H).expect("desplegable de salida").clone();
+    assert!(shown.contains("LG ULTRAGEAR"), "{shown}");
+    h.click(at);
+    let texts = h.settle();
+    assert!(texts.iter().any(|(t, _)| t.starts_with("Altavoces (Realtek")), "está abierto");
+    assert!(!texts.iter().any(|(t, _)| t.contains("Predeterminado") || t == tr!("Automático", "Automatic")));
+}
+
 /// Desde las tiras del mezclador: unidas, cambiar una las cambia todas; separadas, solo la suya.
 #[test]
 fn strip_outputs_link_and_split_with_the_mouse() {
@@ -558,4 +597,168 @@ fn theme_snapshots() {
     shared.meters.mic_limit.store(5.0);
     let run = |cc: &eframe::CreationContext<'_>| Ok(Box::new(Shots { app: SonarApp::new(cc, shared), step: 0, frame: 0, done: Default::default() }) as Box<dyn eframe::App>);
     eframe::run_native("Rust Sonar (sonda de temas)", options, Box::new(run)).unwrap();
+}
+
+/// Dibuja en memoria lo que egui mandaría a la placa de video, a cualquier escala: así las imágenes
+/// de la web salen en 4K aunque el monitor no lo sea.
+struct Raster {
+    textures: std::collections::HashMap<egui::TextureId, egui::ColorImage>,
+    size: [usize; 2],
+    pixels: Vec<[f32; 4]>,
+}
+
+impl Raster {
+    fn upload(&mut self, mut delta: egui::TexturesDelta) {
+        for (id, deltas) in std::mem::take(&mut delta.set) {
+            for d in deltas {
+                let egui::ImageData::Color(image) = d.image;
+                let Some([x, y]) = d.pos else {
+                    self.textures.insert(id, (*image).clone());
+                    continue;
+                };
+                let whole = self.textures.get_mut(&id).expect("parche de una textura que ya existe");
+                for row in 0..image.size[1] {
+                    let (from, to) = (row * image.size[0], (y + row) * whole.size[0] + x);
+                    whole.pixels[to..to + image.size[0]].copy_from_slice(&image.pixels[from..from + image.size[0]]);
+                }
+            }
+        }
+    }
+
+    fn draw(&mut self, prims: &[egui::ClippedPrimitive], scale: f32) {
+        let [w, h] = self.size;
+        self.pixels = vec![[0.0, 0.0, 0.0, 255.0]; w * h];
+        for p in prims {
+            let egui::epaint::Primitive::Mesh(mesh) = &p.primitive else { continue };
+            let edge = |v: f32, max: usize| (v * scale).round().clamp(0.0, max as f32) as usize;
+            let clip = [edge(p.clip_rect.min.x, w), edge(p.clip_rect.min.y, h), edge(p.clip_rect.max.x, w), edge(p.clip_rect.max.y, h)];
+            for t in mesh.indices.chunks_exact(3) {
+                self.triangle([0, 1, 2].map(|i| &mesh.vertices[t[i] as usize]), scale, clip, mesh.texture_id);
+            }
+        }
+    }
+
+    fn triangle(&mut self, v: [&egui::epaint::Vertex; 3], scale: f32, clip: [usize; 4], texture: egui::TextureId) {
+        let tex = &self.textures[&texture];
+        let [a, b, c] = v.map(|v| ((v.pos.x * scale) as f64, (v.pos.y * scale) as f64));
+        let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+        if area == 0.0 {
+            return;
+        }
+        let low = |x: f64, y: f64, z: f64, min: usize| (x.min(y).min(z).floor().max(0.0) as usize).max(min);
+        let high = |x: f64, y: f64, z: f64, max: usize| (x.max(y).max(z).ceil().max(0.0) as usize).min(max);
+        // Regla de arriba a la izquierda: el borde que comparten dos triángulos se pinta una sola vez.
+        let owns = |p: (f64, f64), q: (f64, f64)| {
+            let (dx, dy) = if area > 0.0 { (q.0 - p.0, q.1 - p.1) } else { (p.0 - q.0, p.1 - q.1) };
+            dy < 0.0 || (dy == 0.0 && dx > 0.0)
+        };
+        let inside = |k: f64, own: bool| k > 0.0 || (k == 0.0 && own);
+        let own = [owns(b, c), owns(c, a), owns(a, b)];
+        for y in low(a.1, b.1, c.1, clip[1])..high(a.1, b.1, c.1, clip[3]) {
+            for x in low(a.0, b.0, c.0, clip[0])..high(a.0, b.0, c.0, clip[2]) {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let ka = ((b.0 - px) * (c.1 - py) - (b.1 - py) * (c.0 - px)) / area;
+                let kb = ((c.0 - px) * (a.1 - py) - (c.1 - py) * (a.0 - px)) / area;
+                let kc = ((a.0 - px) * (b.1 - py) - (a.1 - py) * (b.0 - px)) / area;
+                if !(inside(ka, own[0]) && inside(kb, own[1]) && inside(kc, own[2])) {
+                    continue;
+                }
+                let mix = |f: fn(&egui::epaint::Vertex) -> f32| f(v[0]) * ka as f32 + f(v[1]) * kb as f32 + f(v[2]) * kc as f32;
+                let (u, w) = (mix(|v| v.uv.x) * tex.size[0] as f32 - 0.5, mix(|v| v.uv.y) * tex.size[1] as f32 - 0.5);
+                let color = [mix(|v| v.color.r() as f32), mix(|v| v.color.g() as f32), mix(|v| v.color.b() as f32), mix(|v| v.color.a() as f32)];
+                let texel = |x: f32, y: f32| tex.pixels[y.clamp(0.0, tex.size[1] as f32 - 1.0) as usize * tex.size[0] + x.clamp(0.0, tex.size[0] as f32 - 1.0) as usize].to_array();
+                let (u0, w0) = (u.floor(), w.floor());
+                let (fu, fw) = (u - u0, w - w0);
+                let corners = [texel(u0, w0), texel(u0 + 1.0, w0), texel(u0, w0 + 1.0), texel(u0 + 1.0, w0 + 1.0)];
+                let weight = [(1.0 - fu) * (1.0 - fw), fu * (1.0 - fw), (1.0 - fu) * fw, fu * fw];
+                let src: [f32; 4] = std::array::from_fn(|i| corners.iter().zip(weight).map(|(c, k)| c[i] as f32 * k).sum::<f32>() * color[i] / 255.0);
+                let dst = &mut self.pixels[y * self.size[0] + x];
+                *dst = std::array::from_fn(|i| src[i] + dst[i] * (1.0 - src[3] / 255.0));
+            }
+        }
+    }
+
+    fn save(&self, path: &str) {
+        let [w, h] = self.size;
+        let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+        ppm.extend(self.pixels.iter().flat_map(|p| [p[0], p[1], p[2]].map(|v| v.round().clamp(0.0, 255.0) as u8)));
+        std::fs::write(path, ppm).unwrap();
+    }
+}
+
+/// Pantallas para la web, en `target/web-<idioma>-<vista>.ppm` a 4032×2520, con un equipo de ejemplo.
+/// `cargo test -- --ignored web_shots`
+#[test]
+#[ignore]
+fn web_shots() {
+    use crate::i18n::Language;
+    const SCALE: f32 = 3.0;
+    let size = vec2(1344.0, 840.0);
+    for (lang, language) in [("es", Language::Spanish), ("en", Language::English)] {
+        for (name, tab) in [("mix", Tab::Mix), ("eq", Tab::Channel(Channel::Media)), ("mic", Tab::Mic)] {
+            // Aquí no se hace clic en nada, así que el puerto de siempre solo se lee en pantalla.
+            let mut h = Harness::new(size, |s| {
+                (s.language, s.theme, s.api_port, s.master_volume) = (language, Theme::Dark, 7878, 0.8);
+                for (ch, v) in [(Channel::Game, 0.72), (Channel::Chat, 0.9), (Channel::Media, 0.45), (Channel::Aux, 0.6)] {
+                    s.channel_mut(ch).volume = v;
+                }
+                s.apply_preset(crate::config::EqTarget::Channel(Channel::Game), "Pasos (FPS)");
+                s.apply_preset(crate::config::EqTarget::Channel(Channel::Chat), "Agudos+");
+                s.apply_preset(crate::config::EqTarget::Channel(Channel::Aux), "Nocturno");
+                s.apply_preset(crate::config::EqTarget::Mic, "Voz clara");
+                (s.mic.enabled, s.mic.noise_suppression, s.mic.vad_gate, s.mic.volume) = (true, true, true, 0.85);
+            });
+            crate::i18n::set(language);
+            let sh = h.app.shared.clone();
+            let virtual_name = |ch: Channel| format!("Rust Sonar - {} (VB-Audio)", ch.label());
+            let mut outputs = vec![dev("hs", tr!("Auriculares (USB Audio)", "Headphones (USB Audio)"))];
+            outputs.extend(Channel::ALL.map(|ch| dev(&format!("v{}", ch.index()), &virtual_name(ch))));
+            outputs.push(dev("vmic", tr!("Rust Sonar - Envío (VB-Audio)", "Rust Sonar - Send (VB-Audio)")));
+            *sh.devices.write() = crate::state::Devices { outputs, inputs: vec![dev("mic", tr!("Micrófono (USB Audio)", "Microphone (USB Audio)"))] };
+            sh.update(|s| {
+                for ch in Channel::ALL {
+                    s.channel_mut(ch).device = Some(format!("v{}", ch.index()));
+                }
+                s.output_device = Some("hs".into());
+                s.mic.input_device = Some("mic".into());
+                s.mic.output_device = Some("vmic".into());
+                let eq = &mut s.channel_mut(Channel::Media).eq;
+                for (band, g) in eq.bands.iter_mut().zip([5.5, 5.0, 2.5, -1.0, -3.0, -2.5, 0.5, 3.5, 5.0, 4.0]) {
+                    band.gain_db = g;
+                }
+            });
+            *sh.active_output.write() = Some("hs".into());
+            *sh.active_mic.write() = Some("mic".into());
+            sh.status.write().output = tr!("Sonando en: Auriculares (USB Audio)", "Playing on: Headphones (USB Audio)").into();
+            *sh.apps.write() = [("Minecraft", Channel::Game), ("Discord", Channel::Chat), ("Spotify", Channel::Media), ("Chrome", Channel::Aux)]
+                .map(|(name, channel)| crate::state::AppInfo { pid: 1 + channel.index() as u32, name: name.into(), channel, peak: 0.3, error: None, via_device: true, direct: false, stuck: false })
+                .into();
+            for (m, v) in sh.meters.channels.iter().zip([0.34, 0.2, 0.13, 0.03]) {
+                m.store(v);
+            }
+            for (m, v) in [(&sh.meters.master, 0.4), (&sh.meters.mic_in, 0.3), (&sh.meters.mic_out, 0.22), (&sh.meters.mic_vad, 0.94)] {
+                m.store(v);
+            }
+            h.app.tab = tab;
+            let mut raster = Raster { textures: Default::default(), size: [(size.x * SCALE) as usize, (size.y * SCALE) as usize], pixels: vec![] };
+            // Varios frames para que las animaciones queden quietas.
+            for i in 0..60 {
+                let viewport = egui::ViewportInfo { native_pixels_per_point: Some(SCALE), ..Default::default() };
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    viewports: std::iter::once((egui::ViewportId::ROOT, viewport)).collect(),
+                    max_texture_side: Some(8192),
+                    time: Some(i as f64 / 30.0),
+                    ..Default::default()
+                };
+                let app = &mut h.app;
+                let out = h.ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest()));
+                raster.upload(out.textures_delta);
+                if i == 59 {
+                    raster.draw(&h.ctx.tessellate(out.shapes, out.pixels_per_point), SCALE);
+                }
+            }
+            raster.save(&format!("target/web-{lang}-{name}.ppm"));
+        }
+    }
 }

@@ -11,8 +11,8 @@ use crate::state::DeviceInfo;
 use crate::virtual_devices as vdev;
 use eframe::egui::{self, Align, CornerRadius, Layout, Margin, RichText, Ui};
 
-fn windows_default() -> &'static str {
-    tr!("Predeterminado de Windows", "Windows default")
+fn automatic() -> &'static str {
+    tr!("Automático", "Automatic")
 }
 
 /// Nombre corto para sitios estrechos. Windows llama «Altavoces (…)» a casi todo: lo que distingue
@@ -51,7 +51,7 @@ impl SonarApp {
             (Some(_), None, Some(d)) => (d.name.clone(), true),
             (Some(id), None, None) => (s.device_names.get(id).cloned().unwrap_or_else(|| tr!("(no disponible)", "(not available)").into()), true),
             (None, _, Some(d)) => (d.name.clone(), false),
-            (None, _, None) => (windows_default().to_string(), false),
+            (None, _, None) => (automatic().to_string(), false),
         };
         // Con una de reserva sonando no hay nada que arreglar: se avisa solo si no suena ninguna. Sin
         // icono normalmente: en una tira estrecha se comería el nombre.
@@ -75,7 +75,12 @@ impl SonarApp {
             None => tip.push_str(tr!("\nSin dispositivo virtual: se captura cada app", "\nNo virtual device: each app is captured separately")),
         }
 
-        let current = if list == base && own.is_some() { None } else { first };
+        // Marcado en la lista sale el que suena: con el elegido desconectado, el de reserva.
+        let current = match using {
+            _ if list == base && own.is_some() => None,
+            Some(d) if first.is_none() || (missing && s.auto_switch) => Some(d.id.clone()),
+            _ => first,
+        };
         let mut value = current.clone();
         let general = own.map(|_| {
             let id = self.shared.active_output.read().clone().or(s.output_device.clone());
@@ -88,7 +93,9 @@ impl SonarApp {
             .truncate()
             .show_ui(ui, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                ui.selectable_value(&mut value, None, general.as_deref().unwrap_or(windows_default()));
+                if let Some(general) = &general {
+                    ui.selectable_value(&mut value, None, general.as_str());
+                }
                 for d in &devices {
                     ui.selectable_value(&mut value, Some(d.id.clone()), &d.name);
                 }
@@ -96,7 +103,7 @@ impl SonarApp {
             .response
             .on_hover_text(tip);
         if value != current {
-            s.choose_channel_output(ch, value);
+            s.choose_channel_output(ch, value, &devices);
         }
     }
 
@@ -118,27 +125,45 @@ impl SonarApp {
         let order = s.priority(list);
         let ids: Vec<String> = order.iter().flatten().cloned().collect();
         let first = order.first().cloned().flatten();
+        let mut current = first.clone();
         let (name, tip) = match &first {
-            None => (windows_default().to_string(), None),
+            // Sin nada elegido se enseña el que se está usando, no cómo se ha llegado a él.
+            None => match devices.iter().find(|d| Some(&d.id) == active.as_ref()) {
+                Some(d) => {
+                    current = Some(d.id.clone());
+                    (d.name.clone(), None)
+                }
+                None => (automatic().to_string(), None),
+            },
             Some(id) => match priority::find(id, &devices, &ids, &s.device_names) {
                 Some(d) => (d.name.clone(), None),
                 None => {
                     let missing = s.device_names.get(id).cloned().unwrap_or_else(|| tr!("(no disponible)", "(not available)").into());
-                    let tip = trf!("«{missing}» no está conectado", "“{missing}” isn't connected");
+                    let mut tip = trf!("«{missing}» no está conectado", "“{missing}” isn't connected");
+                    if s.auto_switch {
+                        tip.push_str(tr!(
+                            ". Al reconectarlo se vuelve a él; si ya no lo usas, quítalo en Ajustes → Prioridad de dispositivos",
+                            ". It'll be used again once it's back; if you no longer use it, remove it in Settings → Device priority"
+                        ));
+                    }
                     match devices.iter().find(|d| Some(&d.id) == active.as_ref()) {
-                        Some(d) => (trf!("Reserva: {}", "Fallback: {}", d.name), Some(tip)),
+                        Some(d) => {
+                            if s.auto_switch {
+                                current = Some(d.id.clone());
+                            }
+                            (trf!("Reserva: {}", "Fallback: {}", d.name), Some(tip))
+                        }
                         None => (trf!("{missing} (desconectado)", "{missing} (disconnected)"), Some(tip)),
                     }
                 }
             },
         };
-        let mut value = first.clone();
+        let mut value = current.clone();
         let r = egui::ComboBox::from_id_salt(("preferred", list.key()))
             .selected_text(RichText::new(format!("{icon}  {name}")).color(pal().text))
             .width(width)
             .truncate()
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut value, None, windows_default());
                 for d in &devices {
                     ui.selectable_value(&mut value, Some(d.id.clone()), &d.name);
                 }
@@ -152,8 +177,8 @@ impl SonarApp {
         if let Some(tip) = tip {
             r.response.on_hover_text(tip);
         }
-        if value != first {
-            s.prefer(list, value);
+        if value != current {
+            s.choose(list, value, &devices);
         }
     }
 
@@ -167,11 +192,11 @@ impl SonarApp {
         for (i, id) in order.iter().enumerate() {
             let found = id.as_ref().and_then(|id| priority::find(id, &devices, &ids, &s.device_names));
             let name = match (id, found) {
-                (None, _) => windows_default().to_string(),
+                (None, _) => automatic().to_string(),
                 (_, Some(d)) => d.name.clone(),
                 (Some(id), None) => s.device_names.get(id).cloned().unwrap_or_else(|| tr!("Dispositivo desconocido", "Unknown device").into()),
             };
-            // Con «Predeterminado de Windows» en uso, el activo no es ninguno de los de la lista.
+            // Con «Automático» en uso, el activo no es ninguno de los de la lista.
             let in_use = match found {
                 Some(d) => Some(&d.id) == active.as_ref(),
                 None => id.is_none() && active.as_ref().is_some_and(|a| !ids.contains(a)),
@@ -183,7 +208,7 @@ impl SonarApp {
                     widgets::badge_icon(ui, &(i + 1).to_string(), if in_use { pal().ok } else { pal().text_2 }, 22.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        // «Predeterminado de Windows» solo no se puede quitar: es no tener lista.
+                        // «Automático» solo no se puede quitar: es no tener lista.
                         ui.add_enabled_ui(id.is_some() || order.len() > 1, |ui| {
                             if icon_button(ui, icons::CLOSE, tr!("Quitar de la lista", "Remove from the list"), false, pal().danger).clicked() {
                                 action = Some((i, 0));
@@ -232,7 +257,7 @@ impl SonarApp {
                 .show_ui(ui, |ui| {
                     for d in &free {
                         if ui.selectable_label(false, &d.name).clicked() {
-                            // Solo «Predeterminado de Windows» es no haber elegido nada: el primero que
+                            // Solo «Automático» es no haber elegido nada: el primero que
                             // se añade pasa a ser el preferido.
                             if order == [None] {
                                 order.clear();
@@ -291,7 +316,21 @@ impl SonarApp {
                     ui.add_space(10.0);
                 }
             }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
+            widgets::toggle_row(
+                ui,
+                &mut s.auto_switch,
+                tr!("Cambiar de dispositivo automáticamente", "Switch devices automatically"),
+                tr!("Si desconectas el que usas, pasa a otro que esté conectado aunque no esté en la lista, y vuelve al tuyo cuando lo reconectas", "If you unplug the one you're using, another connected one takes over even if it isn't on the list, and yours comes back when you reconnect it"),
+            );
+            ui.add_space(6.0);
+            widgets::toggle_row(
+                ui,
+                &mut s.use_new_devices,
+                tr!("Pasar a lo que conectes", "Switch to what you plug in"),
+                tr!("Al conectar unos auriculares o un micro se usan al momento. Los que ya están en la lista respetan su orden; los mandos, monitores y webcams no cuentan", "Headphones or a mic are used as soon as you plug them in. Those already on the list keep their order; controllers, monitors and webcams don't count"),
+            );
+            ui.add_space(6.0);
             ui.label(
                 RichText::new(tr!("Cada canal puede tener además su propia salida: separa las salidas en la tira Master del mezclador", "Each channel can also have its own output: unlink the outputs in the mixer's Master strip"))
                     .size(12.0)
