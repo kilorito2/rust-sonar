@@ -299,8 +299,8 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         if settings.known_names(&devices) != settings.device_names {
             shared.update(|s| s.device_names = s.known_names(&devices));
         }
-        if settings.has_unseen(&devices) {
-            shared.update(|s| s.meet_devices(&devices));
+        if settings.connections_moved(&devices) {
+            shared.update(|s| s.note_connections(&devices));
         }
         // Un dispositivo configurado que ya no existe (driver desinstalado, programa que lo creaba
         // cerrado…) cuenta como "sin dispositivo": el canal pasa a capturar cada app por separado.

@@ -11,8 +11,8 @@ use crate::state::DeviceInfo;
 use crate::virtual_devices as vdev;
 use eframe::egui::{self, Align, CornerRadius, Layout, Margin, RichText, Ui};
 
-fn windows_default() -> &'static str {
-    tr!("Predeterminado de Windows", "Windows default")
+fn automatic() -> &'static str {
+    tr!("Automático", "Automatic")
 }
 
 /// Nombre corto para sitios estrechos. Windows llama «Altavoces (…)» a casi todo: lo que distingue
@@ -51,7 +51,7 @@ impl SonarApp {
             (Some(_), None, Some(d)) => (d.name.clone(), true),
             (Some(id), None, None) => (s.device_names.get(id).cloned().unwrap_or_else(|| tr!("(no disponible)", "(not available)").into()), true),
             (None, _, Some(d)) => (d.name.clone(), false),
-            (None, _, None) => (windows_default().to_string(), false),
+            (None, _, None) => (automatic().to_string(), false),
         };
         // Con una de reserva sonando no hay nada que arreglar: se avisa solo si no suena ninguna. Sin
         // icono normalmente: en una tira estrecha se comería el nombre.
@@ -78,7 +78,7 @@ impl SonarApp {
         // Marcado en la lista sale el que suena: con el elegido desconectado, el de reserva.
         let current = match using {
             _ if list == base && own.is_some() => None,
-            Some(d) if missing && s.auto_switch => Some(d.id.clone()),
+            Some(d) if first.is_none() || (missing && s.auto_switch) => Some(d.id.clone()),
             _ => first,
         };
         let mut value = current.clone();
@@ -93,7 +93,9 @@ impl SonarApp {
             .truncate()
             .show_ui(ui, |ui| {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                ui.selectable_value(&mut value, None, general.as_deref().unwrap_or(windows_default()));
+                if let Some(general) = &general {
+                    ui.selectable_value(&mut value, None, general.as_str());
+                }
                 for d in &devices {
                     ui.selectable_value(&mut value, Some(d.id.clone()), &d.name);
                 }
@@ -125,7 +127,14 @@ impl SonarApp {
         let first = order.first().cloned().flatten();
         let mut current = first.clone();
         let (name, tip) = match &first {
-            None => (windows_default().to_string(), None),
+            // Sin nada elegido se enseña el que se está usando, no cómo se ha llegado a él.
+            None => match devices.iter().find(|d| Some(&d.id) == active.as_ref()) {
+                Some(d) => {
+                    current = Some(d.id.clone());
+                    (d.name.clone(), None)
+                }
+                None => (automatic().to_string(), None),
+            },
             Some(id) => match priority::find(id, &devices, &ids, &s.device_names) {
                 Some(d) => (d.name.clone(), None),
                 None => {
@@ -155,7 +164,6 @@ impl SonarApp {
             .width(width)
             .truncate()
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut value, None, windows_default());
                 for d in &devices {
                     ui.selectable_value(&mut value, Some(d.id.clone()), &d.name);
                 }
@@ -184,11 +192,11 @@ impl SonarApp {
         for (i, id) in order.iter().enumerate() {
             let found = id.as_ref().and_then(|id| priority::find(id, &devices, &ids, &s.device_names));
             let name = match (id, found) {
-                (None, _) => windows_default().to_string(),
+                (None, _) => automatic().to_string(),
                 (_, Some(d)) => d.name.clone(),
                 (Some(id), None) => s.device_names.get(id).cloned().unwrap_or_else(|| tr!("Dispositivo desconocido", "Unknown device").into()),
             };
-            // Con «Predeterminado de Windows» en uso, el activo no es ninguno de los de la lista.
+            // Con «Automático» en uso, el activo no es ninguno de los de la lista.
             let in_use = match found {
                 Some(d) => Some(&d.id) == active.as_ref(),
                 None => id.is_none() && active.as_ref().is_some_and(|a| !ids.contains(a)),
@@ -200,7 +208,7 @@ impl SonarApp {
                     widgets::badge_icon(ui, &(i + 1).to_string(), if in_use { pal().ok } else { pal().text_2 }, 22.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        // «Predeterminado de Windows» solo no se puede quitar: es no tener lista.
+                        // «Automático» solo no se puede quitar: es no tener lista.
                         ui.add_enabled_ui(id.is_some() || order.len() > 1, |ui| {
                             if icon_button(ui, icons::CLOSE, tr!("Quitar de la lista", "Remove from the list"), false, pal().danger).clicked() {
                                 action = Some((i, 0));
@@ -249,7 +257,7 @@ impl SonarApp {
                 .show_ui(ui, |ui| {
                     for d in &free {
                         if ui.selectable_label(false, &d.name).clicked() {
-                            // Solo «Predeterminado de Windows» es no haber elegido nada: el primero que
+                            // Solo «Automático» es no haber elegido nada: el primero que
                             // se añade pasa a ser el preferido.
                             if order == [None] {
                                 order.clear();
@@ -319,8 +327,8 @@ impl SonarApp {
             widgets::toggle_row(
                 ui,
                 &mut s.use_new_devices,
-                tr!("Usar los dispositivos nuevos al conectarlos", "Use new devices when you plug them in"),
-                tr!("La primera vez que conectas unos auriculares o un micro, el sonido pasa a ellos solo. Los mandos, monitores y webcams no cuentan", "The first time you plug in headphones or a mic, sound moves to them on its own. Controllers, monitors and webcams don't count"),
+                tr!("Pasar a lo que conectes", "Switch to what you plug in"),
+                tr!("Al conectar unos auriculares o un micro se usan al momento. Los que ya están en la lista respetan su orden; los mandos, monitores y webcams no cuentan", "Headphones or a mic are used as soon as you plug them in. Those already on the list keep their order; controllers, monitors and webcams don't count"),
             );
             ui.add_space(6.0);
             ui.label(

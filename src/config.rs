@@ -845,10 +845,10 @@ pub struct Settings {
     /// Cambiar solo: a otro dispositivo real si no queda ninguno de los elegidos, y de vuelta al
     /// reconectarlo aunque entretanto se eligiera otro a mano.
     pub auto_switch: bool,
-    /// Un dispositivo que se conecta por primera vez pasa a ser el preferido (`priority::is_incidental` no).
+    /// Lo que se conecta y no está en la lista pasa a ser el preferido (`priority::is_incidental` no).
     pub use_new_devices: bool,
-    /// Nombres de los dispositivos reales que ya se han visto conectados (vacío = aún no se ha mirado).
-    pub seen_devices: BTreeSet<String>,
+    /// Nombres de los dispositivos reales conectados la última vez que se miró (None = nunca).
+    pub connected_devices: Option<BTreeSet<String>>,
     /// Cada canal elige su salida por su cuenta. Apagado, todos van por la general (`outputs_linked`).
     pub outputs_split: bool,
     /// Salidas que tenía cada canal al unirlas, para devolvérselas al separarlas.
@@ -980,7 +980,7 @@ impl Default for Settings {
             device_names: BTreeMap::new(),
             auto_switch: true,
             use_new_devices: true,
-            seen_devices: BTreeSet::new(),
+            connected_devices: None,
             outputs_split: false,
             split_memory: Default::default(),
             master_volume: 1.0,
@@ -1197,18 +1197,31 @@ impl Settings {
             .collect()
     }
 
-    pub fn has_unseen(&self, devices: &crate::state::Devices) -> bool {
-        self.real_devices(devices).iter().any(|(_, d)| !self.seen_devices.contains(&crate::priority::base_name(&d.name)))
+    fn connected_names(&self, devices: &crate::state::Devices) -> BTreeSet<String> {
+        self.real_devices(devices).iter().map(|(_, d)| crate::priority::base_name(&d.name)).collect()
     }
 
-    /// Apunta los dispositivos nuevos y, si el usuario lo quiere, los pone los primeros. Solo la
-    /// primera vez que se ven: un monitor que se apaga y se enciende no debe quedarse con el sonido.
-    pub fn meet_devices(&mut self, devices: &crate::state::Devices) {
-        let first_look = self.seen_devices.is_empty();
+    /// ¿Se ha conectado o desconectado algo real desde la última vez que se miró?
+    pub fn connections_moved(&self, devices: &crate::state::Devices) -> bool {
+        self.connected_devices.as_ref() != Some(&self.connected_names(devices))
+    }
+
+    /// Apunta lo conectado y pone el primero lo que se acaba de conectar, si el usuario lo quiere. Lo
+    /// que ya está en la lista conserva el puesto que tenga: ese orden lo ha decidido él.
+    pub fn note_connections(&mut self, devices: &crate::state::Devices) {
+        let now = self.connected_names(devices);
+        let Some(before) = self.connected_devices.replace(now) else { return };
+        if !self.use_new_devices {
+            return;
+        }
         for (list, d) in self.real_devices(devices) {
-            let new = self.seen_devices.insert(crate::priority::base_name(&d.name));
+            if before.contains(&crate::priority::base_name(&d.name)) || crate::priority::is_incidental(&d.name) {
+                continue;
+            }
             let mut l = self.priority(list);
-            if new && !first_look && self.use_new_devices && !crate::priority::is_incidental(&d.name) && !l.contains(&Some(d.id.clone())) {
+            let order: Vec<String> = l.iter().flatten().cloned().collect();
+            let listed = order.iter().any(|id| crate::priority::find(id, std::slice::from_ref(d), &order, &self.device_names).is_some());
+            if !listed {
                 l.insert(0, Some(d.id.clone()));
                 self.set_priority(list, l);
             }
@@ -1697,42 +1710,47 @@ mod tests {
     }
 
     #[test]
-    fn a_device_is_new_only_once() {
+    fn plugging_something_in_makes_it_the_preferred_one() {
         use crate::state::Devices;
         let dev = |id: &str, name: &str| DeviceInfo { id: id.into(), name: name.into() };
         let game = dev("game", "Rust Sonar - Juego (VB-Audio Hi-Fi Cable)");
-        let (spk, hs) = (dev("spk", "Altavoces (Realtek)"), dev("hs", "Altavoces (Arctis 7)"));
+        let (spk, hs) = (dev("spk", "Altavoces (Realtek)"), dev("hs", "Altavoces (VSG Singularity)"));
         let (web, yeti) = (dev("web", "Micrófono (C920)"), dev("yeti", "Micrófono (Blue Yeti)"));
         let before = Devices { outputs: vec![spk.clone(), game.clone()], inputs: vec![web.clone()] };
-        let after = Devices { outputs: vec![spk.clone(), game, hs], inputs: vec![web, yeti] };
+        let after = Devices { outputs: vec![spk.clone(), game, hs.clone()], inputs: vec![web, yeti] };
         let order = |s: &Settings, l| s.priority(l).into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>();
-
-        for wanted in [true, false] {
-            let mut s = Settings { output_device: Some("spk".into()), use_new_devices: wanted, ..Default::default() };
+        let start = |first: Option<&str>, wanted: bool| {
+            let mut s = Settings { output_device: first.map(String::from), use_new_devices: wanted, ..Default::default() };
             s.mic.input_device = Some("web".into());
-            assert!(s.has_unseen(&before));
-            s.meet_devices(&before);
-            assert!(!s.has_unseen(&before), "el virtual no cuenta");
-            assert_eq!(order(&s, PriorityList::Output), ["spk"], "lo que ya estaba no es nuevo");
-            s.meet_devices(&after);
-            if !wanted {
-                assert_eq!(order(&s, PriorityList::Output), ["spk"]);
-                continue;
-            }
-            assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
-            assert_eq!(order(&s, PriorityList::Mic), ["yeti", "web"]);
-            // Un mando y un monitor no se quedan con el sonido.
-            let extra = Devices { outputs: vec![dev("pad", "Altavoces (Wireless Controller)"), dev("tv", "LG (NVIDIA High Definition Audio)")], inputs: vec![] };
-            s.meet_devices(&extra);
-            assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
-            assert!(!s.has_unseen(&extra));
-            // Bajado a mano, apagarlo y encenderlo (o cambiarlo de puerto) no lo vuelve a subir.
-            s.set_priority(PriorityList::Output, vec![Some("spk".into())]);
-            let back = Devices { outputs: vec![spk.clone(), dev("hs2", "Altavoces (2- Arctis 7)")], inputs: vec![] };
-            assert!(!s.has_unseen(&back));
-            s.meet_devices(&back);
-            assert_eq!(order(&s, PriorityList::Output), ["spk"]);
-        }
+            s.note_connections(&before);
+            assert!(!s.connections_moved(&before), "el virtual no cuenta");
+            assert_eq!(order(&s, PriorityList::Output), [first.unwrap_or_default()], "al abrir por primera vez no cambia nada");
+            assert!(s.connections_moved(&after));
+            s.note_connections(&after);
+            s
+        };
+        assert_eq!(order(&start(Some("spk"), false), PriorityList::Output), ["spk"], "apagado, nada");
+        assert_eq!(order(&start(None, true), PriorityList::Output), ["hs"], "también desde «Automático»");
+        let mut s = start(Some("spk"), true);
+        assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+        assert_eq!(order(&s, PriorityList::Mic), ["yeti", "web"]);
+
+        // Un mando y un monitor no se quedan con el sonido.
+        let extra = Devices { outputs: vec![spk.clone(), hs, dev("pad", "Altavoces (Wireless Controller)"), dev("tv", "LG (NVIDIA High Definition Audio)")], inputs: vec![] };
+        s.note_connections(&extra);
+        assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+
+        // Cada vez que se conecta, no solo la primera; tampoco se queda fuera por haber estado antes.
+        s.set_priority(PriorityList::Output, vec![Some("spk".into())]);
+        s.note_connections(&before);
+        s.note_connections(&after);
+        assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+        // Si se ha puesto por debajo a propósito, ahí se queda, también por otro puerto USB.
+        s.set_priority(PriorityList::Output, vec![Some("spk".into()), Some("hs".into())]);
+        s.device_names.insert("hs".into(), "Altavoces (VSG Singularity)".into());
+        s.note_connections(&before);
+        s.note_connections(&Devices { outputs: vec![spk, dev("hs2", "Altavoces (2- VSG Singularity)")], inputs: vec![] });
+        assert_eq!(order(&s, PriorityList::Output), ["spk", "hs"]);
     }
 
     #[test]

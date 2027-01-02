@@ -398,6 +398,21 @@ fn picking_a_spare_output_keeps_the_unplugged_one_first() {
     assert_eq!(ids(&h), ["hs", "spk"]);
 }
 
+/// Sin nada elegido se ve el dispositivo que suena, nunca «Predeterminado de Windows».
+#[test]
+fn the_output_shown_is_always_a_real_device() {
+    let mut h = Harness::new(vec2(1366.0, 768.0), |_| {});
+    plug_devices(&h.app.shared);
+    h.app.shared.update(|s| (s.output_device, s.output_fallbacks) = (None, vec![]));
+    let texts = h.settle();
+    let (shown, at) = texts.iter().find(|(t, p)| t.starts_with(icons::HEADPHONES) && p.y < TOPBAR_H).expect("desplegable de salida").clone();
+    assert!(shown.contains("LG ULTRAGEAR"), "{shown}");
+    h.click(at);
+    let texts = h.settle();
+    assert!(texts.iter().any(|(t, _)| t.starts_with("Altavoces (Realtek")), "está abierto");
+    assert!(!texts.iter().any(|(t, _)| t.contains("Predeterminado") || t == tr!("Automático", "Automatic")));
+}
+
 /// Desde las tiras del mezclador: unidas, cambiar una las cambia todas; separadas, solo la suya.
 #[test]
 fn strip_outputs_link_and_split_with_the_mouse() {
