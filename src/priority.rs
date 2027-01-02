@@ -65,6 +65,21 @@ pub fn base_name(name: &str) -> String {
     }
 }
 
+/// Aparatos que traen sonido sin ser para escuchar o hablar por ellos: mandos, monitores y teles,
+/// salidas digitales, webcams, la mezcla estéreo y el micro de llamadas de unos Bluetooth (al usarlo,
+/// los auriculares bajan de calidad). Recién conectados no se ponen solos; a mano se pueden elegir.
+pub fn is_incidental(name: &str) -> bool {
+    const NAMES: [&str; 24] = [
+        "controller", "controlador inalámbrico", "gamepad", "dualsense", "dualshock", "joystick",
+        "nvidia high definition", "nvidia hdmi", "amd high definition", "amd hdmi", "display audio", "audio de pantalla", "hdmi", "displayport",
+        "digital output", "salida digital", "s/pdif", "spdif",
+        "webcam", "camera", "cámara",
+        "stereo mix", "mezcla estéreo", "hands-free",
+    ];
+    let n = name.to_lowercase();
+    NAMES.iter().any(|k| n.contains(k))
+}
+
 /// El dispositivo conectado que corresponde a un ID guardado: por ID o, si ya no existe, el único que
 /// tenga el mismo nombre (con dos iguales no se adivina).
 pub fn find<'a>(id: &str, devices: &'a [DeviceInfo], order: &[String], names: &BTreeMap<String, String>) -> Option<&'a DeviceInfo> {
@@ -198,6 +213,23 @@ mod tests {
     fn never_uses_something_you_did_not_list() {
         assert_eq!(chosen(&wish(&["hs"]), &all()[1..], Some("spk"), None), None);
         assert_eq!(chosen(&wish(&["hs"]), &[], None, None), None);
+    }
+
+    #[test]
+    fn controllers_and_monitors_are_not_headphones() {
+        for n in [
+            "Altavoces (Wireless Controller)", "Micrófono (DualSense Wireless Controller)", "LG ULTRAGEAR (NVIDIA High Definition Audio)",
+            "DELL (Intel(R) Display Audio)", "TV (AMD High Definition Audio Device)", "Realtek Digital Output (Realtek(R) Audio)",
+            "Micrófono (HD Pro Webcam C920)", "Mezcla estéreo (Realtek(R) Audio)", "Auriculares (WH-1000XM4 Hands-Free AG Audio)",
+        ] {
+            assert!(is_incidental(n), "{n}");
+        }
+        for n in [
+            "Auriculares (Arctis Nova 7)", "Altavoces (High Definition Audio Device)", "Micrófono (High Definition Audio Device)", "Altavoces (Realtek(R) Audio)",
+            "Auriculares (WH-1000XM4 Stereo)", "Micrófono (Blue Yeti)", "Headset Microphone (HyperX Cloud II)", "Speakers (USB Audio Device)",
+        ] {
+            assert!(!is_incidental(n), "{n}");
+        }
     }
 
     #[test]

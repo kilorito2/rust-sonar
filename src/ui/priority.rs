@@ -320,7 +320,7 @@ impl SonarApp {
                 ui,
                 &mut s.use_new_devices,
                 tr!("Usar los dispositivos nuevos al conectarlos", "Use new devices when you plug them in"),
-                tr!("La primera vez que conectas unos auriculares o un micro, pasan a ser los preferidos. Ojo: también un mando o un monitor con sonido", "The first time you plug in headphones or a mic, they become the preferred ones. Note: so does a controller or a monitor with sound"),
+                tr!("La primera vez que conectas unos auriculares o un micro, el sonido pasa a ellos solo. Los mandos, monitores y webcams no cuentan", "The first time you plug in headphones or a mic, sound moves to them on its own. Controllers, monitors and webcams don't count"),
             );
             ui.add_space(6.0);
             ui.label(

@@ -845,7 +845,7 @@ pub struct Settings {
     /// Cambiar solo: a otro dispositivo real si no queda ninguno de los elegidos, y de vuelta al
     /// reconectarlo aunque entretanto se eligiera otro a mano.
     pub auto_switch: bool,
-    /// Un dispositivo que se conecta por primera vez pasa a ser el preferido.
+    /// Un dispositivo que se conecta por primera vez pasa a ser el preferido (`priority::is_incidental` no).
     pub use_new_devices: bool,
     /// Nombres de los dispositivos reales que ya se han visto conectados (vacío = aún no se ha mirado).
     pub seen_devices: BTreeSet<String>,
@@ -979,7 +979,7 @@ impl Default for Settings {
             output_fallbacks: Vec::new(),
             device_names: BTreeMap::new(),
             auto_switch: true,
-            use_new_devices: false,
+            use_new_devices: true,
             seen_devices: BTreeSet::new(),
             outputs_split: false,
             split_memory: Default::default(),
@@ -1208,7 +1208,7 @@ impl Settings {
         for (list, d) in self.real_devices(devices) {
             let new = self.seen_devices.insert(crate::priority::base_name(&d.name));
             let mut l = self.priority(list);
-            if new && !first_look && self.use_new_devices && !l.contains(&Some(d.id.clone())) {
+            if new && !first_look && self.use_new_devices && !crate::priority::is_incidental(&d.name) && !l.contains(&Some(d.id.clone())) {
                 l.insert(0, Some(d.id.clone()));
                 self.set_priority(list, l);
             }
@@ -1693,7 +1693,7 @@ mod tests {
         s.auto_switch = false;
         assert!(!s.wish(PriorityList::Output, vec![]).spare);
         let old: Settings = serde_json::from_str(r#"{"output_device":"hs"}"#).unwrap();
-        assert!(old.auto_switch && !old.use_new_devices);
+        assert!(old.auto_switch && old.use_new_devices);
     }
 
     #[test]
@@ -1721,6 +1721,11 @@ mod tests {
             }
             assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
             assert_eq!(order(&s, PriorityList::Mic), ["yeti", "web"]);
+            // Un mando y un monitor no se quedan con el sonido.
+            let extra = Devices { outputs: vec![dev("pad", "Altavoces (Wireless Controller)"), dev("tv", "LG (NVIDIA High Definition Audio)")], inputs: vec![] };
+            s.meet_devices(&extra);
+            assert_eq!(order(&s, PriorityList::Output), ["hs", "spk"]);
+            assert!(!s.has_unseen(&extra));
             // Bajado a mano, apagarlo y encenderlo (o cambiarlo de puerto) no lo vuelve a subir.
             s.set_priority(PriorityList::Output, vec![Some("spk".into())]);
             let back = Devices { outputs: vec![spk.clone(), dev("hs2", "Altavoces (2- Arctis 7)")], inputs: vec![] };

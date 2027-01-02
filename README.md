@@ -47,7 +47,7 @@ and do it all with **~5 MB of RAM** in the background.
 - **Native volume integration**: each channel *is* a Windows device, so keyboard volume keys and the Windows mixer move the fader, and vice versa.
 - **Automatic app sorting** (Discord → Chat, Spotify → Media…), remembered by executable name.
 - **Streamer mode**: a second mix for your audience. Every channel and the mic get two faders — *personal* (your headphones) and *stream* — and the stream mix goes out through its own device for OBS to capture. Muting a channel for yourself doesn't take it off the stream, and vice versa.
-- **Device priority**: put your outputs and mics in order. The first connected one is used; unplug it and the next one takes over, plug it back in and it returns. With nothing set up it does the same with any real device that's connected, and there's an option to start using new devices as soon as you plug them in. Each channel can also have its own output list (music on the speakers, the game on your headphones): pick it right in the mixer strips, linked (change one, change all) or split.
+- **Device priority**: put your outputs and mics in order. The first connected one is used; unplug it and the next one takes over, plug it back in and it returns. With nothing set up it does the same with any real device that's connected, and new headphones or mics are used as soon as you plug them in (controllers, monitors and webcams don't count). Each channel can also have its own output list (music on the speakers, the game on your headphones): pick it right in the mixer strips, linked (change one, change all) or split.
 
 </td>
 <td width="50%" valign="top">
