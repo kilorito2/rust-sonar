@@ -33,7 +33,7 @@ use crate::config::{Channel, PriorityList, SAMPLE_RATE, Settings};
 use crate::dsp::compressor::{Compressor, CompressorParams};
 use crate::dsp::surround::Surround;
 use crate::dsp::{SmoothedGain, db_to_lin, ducker::Ducker, eq::Equalizer, peak, soft_clip};
-use crate::priority::{self, Cooling, Wish};
+use crate::priority::{self, Cooling, Home, Wish};
 use crate::state::{AppInfo, DeviceInfo, Devices, Shared};
 use crate::virtual_devices as vdev;
 use parking_lot::{Mutex, RwLock};
@@ -298,6 +298,9 @@ fn session_manager(shared: Arc<Shared>, sources: SourceList) {
         let devices = shared.devices.read().clone();
         if settings.known_names(&devices) != settings.device_names {
             shared.update(|s| s.device_names = s.known_names(&devices));
+        }
+        if settings.has_unseen(&devices) {
+            shared.update(|s| s.meet_devices(&devices));
         }
         // Un dispositivo configurado que ya no existe (driver desinstalado, programa que lo creaba
         // cerrado…) cuenta como "sin dispositivo": el canal pasa a capturar cada app por separado.
@@ -1058,6 +1061,7 @@ pub(super) struct Picker {
     wish: Option<Wish>,
     target: Option<DeviceInfo>,
     cooling: Cooling,
+    home: Home,
     settings_seen: u64,
     devices_seen: u64,
     /// La lista de `Shared` puede ir por detrás de lo que acaba de pasar: se le pregunta a Windows.
@@ -1066,7 +1070,7 @@ pub(super) struct Picker {
 
 impl Picker {
     pub(super) fn new(flow: EDataFlow, list: PriorityList) -> Self {
-        Self { flow, list, wish: None, target: None, cooling: Cooling::default(), settings_seen: 0, devices_seen: 0, fresh: true }
+        Self { flow, list, wish: None, target: None, cooling: Cooling::default(), home: Home::default(), settings_seen: 0, devices_seen: 0, fresh: true }
     }
 
     pub(super) fn target(&self) -> Option<&DeviceInfo> {
@@ -1112,9 +1116,8 @@ impl Picker {
         }
         // Uno que se desenchufa deja de estar castigado: al volver se usa enseguida.
         self.cooling.keep_connected(&now);
-        let default = if wish.auto { wasapi::default_device_id(self.flow, eConsole) } else { None };
-        let current = self.target.as_ref().map(|d| d.id.as_str());
-        self.target = priority::pick(&wish, &now, default.as_deref(), current, &self.cooling);
+        let default = if wish.auto || wish.spare { wasapi::default_device_id(self.flow, eConsole) } else { None };
+        self.target = self.home.pick(&wish, &now, default.as_deref(), self.target.as_ref(), &self.cooling);
         self.wish = Some(wish);
         (self.devices_seen, self.fresh) = (dv, false);
     }
@@ -1435,6 +1438,44 @@ mod tests {
             mixer.render(&mut out, &shared, &sources);
         }
         (shared.meters.channels.each_ref().map(|m| m.load()), shared.meters.stream_channels.each_ref().map(|m| m.load()))
+    }
+
+    /// Desenchufar y volver a enchufar, tal como lo vive el motor: avisa `devices_version` y el
+    /// `Picker` decide. Con dispositivos inventados: el predeterminado real del equipo no está entre ellos.
+    #[test]
+    fn picker_leaves_an_unplugged_device_and_comes_back() {
+        let dev = |id: &str, name: &str| DeviceInfo { id: id.into(), name: name.into() };
+        for (flow, list) in [(eRender, PriorityList::Output), (eCapture, PriorityList::Mic)] {
+            let all = [dev("hs", "Auriculares (Arctis 7)"), dev("a", "Uno (Realtek)"), dev("b", "Otro (LG)")];
+            // (preferido, elegido a mano mientras falta, cambio automático, por dónde va al faltar)
+            for (first, by_hand, auto, meanwhile) in [
+                (Some("hs"), None, true, Some("a")),
+                (Some("hs"), Some("b"), true, Some("b")),
+                (None, None, true, Some("a")),
+                (None, None, false, Some("a")),
+                (Some("hs"), None, false, None),
+            ] {
+                let mut s = Settings { auto_switch: auto, ..Default::default() };
+                s.set_priority(list, vec![first.map(String::from)]);
+                let shared = Shared::new(s);
+                let mut picker = Picker::new(flow, list);
+                picker.fresh = false;
+                let mut plug = |devices: &[DeviceInfo], choose: Option<&str>| {
+                    *shared.devices.write() = Devices { outputs: devices.to_vec(), inputs: devices.to_vec() };
+                    shared.devices_version.fetch_add(1, Ordering::Release);
+                    picker.update(&shared, |_, _| Vec::new());
+                    if let Some(id) = choose {
+                        shared.update(|s| s.choose(list, Some(id.into()), devices));
+                        picker.update(&shared, |_, _| Vec::new());
+                    }
+                    picker.target().map(|d| d.id.clone())
+                };
+                let case = format!("{} {first:?} {by_hand:?} {auto}", list.key());
+                assert_eq!(plug(&all, None).as_deref(), Some("hs"), "{case}");
+                assert_eq!(plug(&all[1..], by_hand).as_deref(), meanwhile, "{case}: desenchufado");
+                assert_eq!(plug(&all, None).as_deref(), Some("hs"), "{case}: de vuelta");
+            }
+        }
     }
 
     #[test]

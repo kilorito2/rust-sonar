@@ -75,7 +75,12 @@ impl SonarApp {
             None => tip.push_str(tr!("\nSin dispositivo virtual: se captura cada app", "\nNo virtual device: each app is captured separately")),
         }
 
-        let current = if list == base && own.is_some() { None } else { first };
+        // Marcado en la lista sale el que suena: con el elegido desconectado, el de reserva.
+        let current = match using {
+            _ if list == base && own.is_some() => None,
+            Some(d) if missing && s.auto_switch => Some(d.id.clone()),
+            _ => first,
+        };
         let mut value = current.clone();
         let general = own.map(|_| {
             let id = self.shared.active_output.read().clone().or(s.output_device.clone());
@@ -96,7 +101,7 @@ impl SonarApp {
             .response
             .on_hover_text(tip);
         if value != current {
-            s.choose_channel_output(ch, value);
+            s.choose_channel_output(ch, value, &devices);
         }
     }
 
@@ -118,21 +123,33 @@ impl SonarApp {
         let order = s.priority(list);
         let ids: Vec<String> = order.iter().flatten().cloned().collect();
         let first = order.first().cloned().flatten();
+        let mut current = first.clone();
         let (name, tip) = match &first {
             None => (windows_default().to_string(), None),
             Some(id) => match priority::find(id, &devices, &ids, &s.device_names) {
                 Some(d) => (d.name.clone(), None),
                 None => {
                     let missing = s.device_names.get(id).cloned().unwrap_or_else(|| tr!("(no disponible)", "(not available)").into());
-                    let tip = trf!("«{missing}» no está conectado", "“{missing}” isn't connected");
+                    let mut tip = trf!("«{missing}» no está conectado", "“{missing}” isn't connected");
+                    if s.auto_switch {
+                        tip.push_str(tr!(
+                            ". Al reconectarlo se vuelve a él; si ya no lo usas, quítalo en Ajustes → Prioridad de dispositivos",
+                            ". It'll be used again once it's back; if you no longer use it, remove it in Settings → Device priority"
+                        ));
+                    }
                     match devices.iter().find(|d| Some(&d.id) == active.as_ref()) {
-                        Some(d) => (trf!("Reserva: {}", "Fallback: {}", d.name), Some(tip)),
+                        Some(d) => {
+                            if s.auto_switch {
+                                current = Some(d.id.clone());
+                            }
+                            (trf!("Reserva: {}", "Fallback: {}", d.name), Some(tip))
+                        }
                         None => (trf!("{missing} (desconectado)", "{missing} (disconnected)"), Some(tip)),
                     }
                 }
             },
         };
-        let mut value = first.clone();
+        let mut value = current.clone();
         let r = egui::ComboBox::from_id_salt(("preferred", list.key()))
             .selected_text(RichText::new(format!("{icon}  {name}")).color(pal().text))
             .width(width)
@@ -152,8 +169,8 @@ impl SonarApp {
         if let Some(tip) = tip {
             r.response.on_hover_text(tip);
         }
-        if value != first {
-            s.prefer(list, value);
+        if value != current {
+            s.choose(list, value, &devices);
         }
     }
 
@@ -291,7 +308,21 @@ impl SonarApp {
                     ui.add_space(10.0);
                 }
             }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
+            widgets::toggle_row(
+                ui,
+                &mut s.auto_switch,
+                tr!("Cambiar de dispositivo automáticamente", "Switch devices automatically"),
+                tr!("Si desconectas el que usas, pasa a otro que esté conectado aunque no esté en la lista, y vuelve al tuyo cuando lo reconectas", "If you unplug the one you're using, another connected one takes over even if it isn't on the list, and yours comes back when you reconnect it"),
+            );
+            ui.add_space(6.0);
+            widgets::toggle_row(
+                ui,
+                &mut s.use_new_devices,
+                tr!("Usar los dispositivos nuevos al conectarlos", "Use new devices when you plug them in"),
+                tr!("La primera vez que conectas unos auriculares o un micro, pasan a ser los preferidos. Ojo: también un mando o un monitor con sonido", "The first time you plug in headphones or a mic, they become the preferred ones. Note: so does a controller or a monitor with sound"),
+            );
+            ui.add_space(6.0);
             ui.label(
                 RichText::new(tr!("Cada canal puede tener además su propia salida: separa las salidas en la tira Master del mezclador", "Each channel can also have its own output: unlink the outputs in the mixer's Master strip"))
                     .size(12.0)

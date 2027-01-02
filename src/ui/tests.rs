@@ -374,6 +374,30 @@ fn priority_list_can_be_edited_with_the_mouse() {
     }
 }
 
+/// Con los auriculares desenchufados, elegir otra salida arriba no los olvida: al volver, se regresa.
+#[test]
+fn picking_a_spare_output_keeps_the_unplugged_one_first() {
+    use crate::config::PriorityList;
+    let mut h = Harness::new(vec2(1366.0, 768.0), |_| {});
+    plug_devices(&h.app.shared);
+    h.app.shared.update(|s| s.output_fallbacks.clear());
+    let ids = |h: &Harness| h.app.shared.snapshot().priority(PriorityList::Output).into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>();
+    let open = |h: &mut Harness| {
+        let texts = h.settle();
+        let combo = texts.iter().find(|(t, p)| t.starts_with(icons::HEADPHONES) && p.y < TOPBAR_H).expect("desplegable de salida").1;
+        h.click(combo);
+        h.settle()
+    };
+    let option = |texts: &[(String, Pos2)], name: &str| texts.iter().rev().find(|(t, _)| t.starts_with(name)).expect("en el desplegable").1;
+    // La que ya suena de reserva no cambia nada.
+    let p = option(&open(&mut h), "LG ULTRAGEAR");
+    h.click(p);
+    assert_eq!(ids(&h), ["hs"]);
+    let p = option(&open(&mut h), "Altavoces (Realtek");
+    h.click(p);
+    assert_eq!(ids(&h), ["hs", "spk"]);
+}
+
 /// Desde las tiras del mezclador: unidas, cambiar una las cambia todas; separadas, solo la suya.
 #[test]
 fn strip_outputs_link_and_split_with_the_mouse() {

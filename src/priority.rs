@@ -2,6 +2,7 @@
 //! puesto en orden. Lógica pura, sin Windows, para poder probar cada caso.
 //!
 //! - Gana el primero de la lista que esté conectado; al volver uno mejor, se vuelve a él.
+//! - Sin ninguno de la lista conectado se usa otro real, si el usuario no lo ha apagado (`spare`).
 //! - `None` al principio es «Predeterminado de Windows».
 //! - Un dispositivo que no se puede abrir (ocupado en exclusiva, driver a medias) se salta un rato.
 //! - Un USB en otro puerto cambia de ID: si falta el ID se busca por el nombre que tenía.
@@ -19,6 +20,8 @@ pub const RETRY_AFTER: Duration = Duration::from_secs(10);
 pub struct Wish {
     /// La primera opción es «Predeterminado de Windows».
     pub auto: bool,
+    /// Sin ninguno de la lista conectado, usar cualquier otro real en vez de quedarse en silencio.
+    pub spare: bool,
     /// IDs en orden de preferencia.
     pub order: Vec<String>,
     pub forbidden: Vec<String>,
@@ -51,7 +54,7 @@ impl Cooling {
 
 /// «Altavoces (2- Arctis 7)» y «Altavoces (Arctis 7)» son el mismo aparato en otro puerto USB:
 /// Windows antepone un número a la segunda copia del driver.
-fn base_name(name: &str) -> String {
+pub fn base_name(name: &str) -> String {
     match name.split_once(" (") {
         Some((kind, rest)) => {
             let digits = rest.chars().take_while(char::is_ascii_digit).count();
@@ -81,26 +84,63 @@ pub fn pick(wish: &Wish, devices: &[DeviceInfo], default: Option<&str>, current:
     let by_id = |id: &str| devices.iter().find(|d| d.id == id);
     let listed = || wish.order.iter().filter_map(|id| find(id, devices, &wish.order, &wish.names));
 
+    let real = |d: &&DeviceInfo| ready(d) && !vdev::is_virtual_cable(&d.name);
+    let any_real = || {
+        let candidates: Vec<DeviceInfo> = devices.iter().filter(ready).cloned().collect();
+        vdev::pick_real(&candidates, &wish.forbidden, None)
+            .or_else(|| vdev::pick_real(devices, &wish.forbidden, None))
+            .and_then(|id| by_id(&id))
+    };
+
     let chosen = if wish.auto {
         // Con Rust Sonar en marcha el predeterminado suele ser uno de sus dispositivos virtuales, que
         // no vale: entonces se sigue con lo que ya suena, luego la lista y por último se busca uno real.
-        let real = |d: &&DeviceInfo| ready(d) && !vdev::is_virtual_cable(&d.name);
         default
             .and_then(by_id)
             .filter(real)
             .or_else(|| current.and_then(by_id).filter(ready))
             .or_else(|| listed().find(ready))
-            .or_else(|| {
-                let candidates: Vec<DeviceInfo> = devices.iter().filter(ready).cloned().collect();
-                let id = vdev::pick_real(&candidates, &wish.forbidden, None)?;
-                by_id(&id)
-            })
-            .or_else(|| vdev::pick_real(devices, &wish.forbidden, None).and_then(|id| by_id(&id)))
+            .or_else(any_real)
     } else {
         // Si todos los conectados han fallado hace poco, se insiste con el preferido.
-        listed().find(ready).or_else(|| listed().find(allowed))
+        listed().find(ready).or_else(|| listed().find(allowed)).or_else(|| {
+            // No hay ninguno de los suyos: el que diga Windows, el que ya suena o cualquiera real.
+            let spare = || default.and_then(by_id).filter(real).or_else(|| current.and_then(by_id).filter(real)).or_else(any_real);
+            wish.spare.then(spare).flatten()
+        })
     };
     chosen.cloned()
+}
+
+/// Con «Predeterminado de Windows» no hay lista que diga a cuál volver: recuerda el que se estaba
+/// usando cuando se desenchufó, para regresar a él al reconectarlo.
+#[derive(Default)]
+pub struct Home(Option<DeviceInfo>);
+
+impl Home {
+    fn connected<'a>(&self, devices: &'a [DeviceInfo]) -> Option<&'a DeviceInfo> {
+        let h = self.0.as_ref()?;
+        find(&h.id, devices, &[], &BTreeMap::from([(h.id.clone(), h.name.clone())]))
+    }
+
+    /// Como `pick`, contando con el recordado. `target` es el que estaba en uso.
+    pub fn pick(&mut self, wish: &Wish, devices: &[DeviceInfo], default: Option<&str>, target: Option<&DeviceInfo>, cooling: &Cooling) -> Option<DeviceInfo> {
+        if !wish.auto {
+            self.0 = None;
+        } else if let Some(t) = target.filter(|t| !devices.iter().any(|d| d.id == t.id)) {
+            // Si también se va el de reserva, al que hay que volver sigue siendo el primero.
+            if self.0.is_none() || self.connected(devices).is_some() {
+                self.0 = Some(t.clone());
+            }
+        }
+        let home = self.connected(devices).filter(|d| !cooling.contains(&d.id)).map(|d| d.id.as_str());
+        let chosen = pick(wish, devices, default, home.or(target.map(|t| t.id.as_str())), cooling);
+        // Elegido en Windows: manda sobre el recordado.
+        if chosen.as_ref().is_some_and(|c| Some(c.id.as_str()) == default && Some(c.id.as_str()) != home) {
+            self.0 = None;
+        }
+        chosen
+    }
 }
 
 /// Mueve la opción `i` un puesto (−1 sube, +1 baja). `None` («Predeterminado de Windows») solo tiene
@@ -158,6 +198,48 @@ mod tests {
     fn never_uses_something_you_did_not_list() {
         assert_eq!(chosen(&wish(&["hs"]), &all()[1..], Some("spk"), None), None);
         assert_eq!(chosen(&wish(&["hs"]), &[], None, None), None);
+    }
+
+    #[test]
+    fn with_none_of_yours_connected_any_real_one_will_do() {
+        let mut w = wish(&["hs"]);
+        w.spare = true;
+        w.forbidden = vec!["game".into()];
+        let gone = &all()[1..];
+        assert_eq!(chosen(&w, gone, Some("game"), Some("hs")).as_deref(), Some("mon"));
+        assert_eq!(chosen(&w, gone, Some("game"), Some("spk")).as_deref(), Some("spk"), "no va saltando de uno a otro");
+        assert_eq!(chosen(&w, gone, Some("spk"), Some("hs")).as_deref(), Some("spk"), "el de Windows, si es real");
+        assert_eq!(chosen(&w, &all(), Some("spk"), Some("spk")).as_deref(), Some("hs"), "al volver, el tuyo");
+        assert_eq!(chosen(&w, &all()[3..], Some("game"), None), None, "nunca uno virtual");
+        // Uno que no se deja abrir sigue siendo el tuyo: solo cuenta que esté desenchufado.
+        let mut c = Cooling::default();
+        c.add("hs");
+        assert_eq!(pick(&w, &all(), None, Some("hs"), &c).unwrap().id, "hs");
+        c.add("mon");
+        assert_eq!(pick(&w, gone, None, None, &c).unwrap().id, "spk", "la reserva tampoco insiste con uno que falla");
+    }
+
+    #[test]
+    fn windows_default_goes_back_to_the_one_you_unplugged() {
+        let w = Wish { auto: true, ..Default::default() };
+        let (d, c) = (all(), Cooling::default());
+        let mut home = Home::default();
+        let mut step = |devices: &[DeviceInfo], default: &str, target: &str| {
+            let t = d.iter().find(|x| x.id == target);
+            home.pick(&w, devices, Some(default), t, &c).map(|x| x.id).unwrap_or_default()
+        };
+        assert_eq!(step(&d, "game", "hs"), "hs");
+        assert_eq!(step(&d[1..], "game", "hs"), "mon");
+        assert_eq!(step(&d[2..], "game", "mon"), "spk", "se va también la reserva");
+        assert_eq!(step(&d[1..], "game", "spk"), "spk");
+        // Vuelve por otro puerto USB, con otro ID.
+        let mut moved = d.clone();
+        moved[0] = DeviceInfo { id: "hs2".into(), name: "Altavoces (2- Arctis 7)".into() };
+        assert_eq!(step(&moved, "game", "spk"), "hs2");
+        assert_eq!(step(&d, "game", "spk"), "hs", "vuelve al tuyo");
+        // Si mientras tanto se elige otro en Windows, ese es el bueno.
+        assert_eq!(step(&d[1..], "spk", "hs"), "spk");
+        assert_eq!(step(&d, "game", "spk"), "spk");
     }
 
     /// Un dispositivo virtual en la lista se capturaría a sí mismo en bucle.
